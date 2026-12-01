@@ -19,6 +19,7 @@ export const NEW_YORK_MAP: MapRulesConfig = {
   locomotiveUsage: 'all',
   stationsPerPlayer: 0,
   routeScoring: { 1: 1, 2: 2, 3: 4, 4: 7 },
+  tiebreaker: 'none',
   endGameTrainThreshold: 2,
   variants: [
     {
@@ -135,6 +136,7 @@ export const LONDON_MAP: MapRulesConfig = {
   locomotiveUsage: 'all',
   stationsPerPlayer: 0,
   routeScoring: { 1: 1, 2: 2, 3: 4, 4: 7 },
+  tiebreaker: 'none',
   endGameTrainThreshold: 2,
   variants: [
     {
@@ -266,6 +268,7 @@ export const PARIS_MAP: MapRulesConfig = {
   locomotiveUsage: 'all',
   stationsPerPlayer: 0,
   routeScoring: { 1: 1, 2: 2, 3: 4, 4: 7 },
+  tiebreaker: 'none',
   endGameTrainThreshold: 2,
   variants: [
     {

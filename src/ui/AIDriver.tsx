@@ -24,7 +24,7 @@ export function AIDriver() {
       if (!nowActor) return;
       const action = chooseAction(latest, nowActor);
       if (action) {
-        dispatch(action);
+        dispatch(action, { byBot: true });
       }
     }, delay);
 

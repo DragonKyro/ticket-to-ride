@@ -13,9 +13,27 @@ export function registerBroadcastHandler(
   broadcastHandler = fn;
 }
 
-let dispatchGuard: ((action: Action) => string | null) | null = null;
-export function registerDispatchGuard(fn: ((action: Action) => string | null) | null): void {
+/** Where an action came from: a person using this screen, or the AI driver playing a bot seat. */
+export interface DispatchOrigin {
+  byBot?: boolean;
+}
+
+let dispatchGuard: ((action: Action, origin: DispatchOrigin) => string | null) | null = null;
+export function registerDispatchGuard(
+  fn: ((action: Action, origin: DispatchOrigin) => string | null) | null,
+): void {
   dispatchGuard = fn;
+}
+
+/**
+ * People only act for human seats; bot seats are played exclusively by the AI driver.
+ * (Turn order and setup rules are enforced by the engine itself.)
+ */
+export function seatProblem(game: GameState, action: Action, origin: DispatchOrigin): string | null {
+  const actor = game.players.find((p) => p.id === action.playerId);
+  if (!actor) return null; // the engine reports unknown players
+  if (origin.byBot) return actor.isAI ? null : `${actor.name} isn't a bot.`;
+  return actor.isAI ? `${actor.name} is a bot and plays its own turns.` : null;
 }
 
 let isOnlinePredicate: () => boolean = () => false;
@@ -38,7 +56,7 @@ interface AppGameStore {
   startLocalGame: (options: CreateGameOptions) => void;
   playAgainLocal: () => void;
   clearGame: () => void;
-  dispatch: (action: Action) => void;
+  dispatch: (action: Action, origin?: DispatchOrigin) => void;
   applyLocal: (action: Action, at?: number) => boolean;
   undo: () => void;
   setAiSpeed: (speed: 'normal' | 'fast') => void;
@@ -93,10 +111,10 @@ export const useGameStore = create<AppGameStore>((set, get) => ({
       error: null,
     }),
 
-  dispatch: (action) => {
+  dispatch: (action, origin = {}) => {
     const s = get();
     if (!s.game) return;
-    const refused = dispatchGuard?.(action);
+    const refused = seatProblem(s.game, action, origin) ?? dispatchGuard?.(action, origin);
     if (refused) {
       set({ error: refused });
       return;

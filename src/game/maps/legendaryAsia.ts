@@ -213,6 +213,7 @@ export const LEGENDARY_ASIA_MAP: MapRulesConfig = {
   locomotiveUsage: 'all',
   stationsPerPlayer: 0,
   routeScoring: { 1: 1, 2: 2, 3: 4, 4: 7, 5: 10, 6: 15 },
+  tiebreaker: 'mountain-routes',
   endGameTrainThreshold: 2,
   variants: [
     {

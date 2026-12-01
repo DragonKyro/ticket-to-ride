@@ -147,6 +147,8 @@ function filterTicketsForVariant(map: MapRulesConfig, variantId: string): {
         // 'big-cities-1912' uses no long tickets
       } else {
         if (variantId === 'standard' && !sets.includes('base')) continue;
+        // Europe Expanded: the original deck plus only the new 1912 regular routes (no new Big City tickets)
+        if (variantId === 'expanded-1912' && !sets.includes('base') && sets.includes('big-cities-1912')) continue;
         if (variantId === 'big-cities-1912' && !sets.includes('big-cities-1912')) continue;
         regularTickets.push(t);
       }
@@ -459,6 +461,74 @@ export function getClaimPaymentOptions(
 }
 
 /**
+ * Whether `route` accepts "any N cards" substitutes, so the player picks which cards to give up
+ * (Nordic Countries Ferries and Murmansk–Lieksa).
+ */
+export function routeAllowsSubstitutes(map: MapRulesConfig, route: RouteDef): boolean {
+  return Boolean(route.fourForOne) || (Boolean(map.ferryThreeCardsPerLoco) && (route.ferryLocomotives ?? 0) > 0);
+}
+
+/**
+ * Check an arbitrary set of cards against the claiming rules for `route` (hand contents not checked).
+ * Returns the color the payment counts as — the route color used, or 'locomotive' when no colored
+ * card fills a space — which drives Tunnel matches; returns null if the payment is illegal.
+ */
+export function getClaimPaymentColor(
+  map: MapRulesConfig,
+  route: RouteDef,
+  cardsUsed: Partial<Record<CardColor, number>>,
+): CardColor | null {
+  let total = 0;
+  for (const c of ALL_CARD_COLORS) {
+    const n = cardsUsed[c] ?? 0;
+    if (!Number.isInteger(n) || n < 0) return null;
+    total += n;
+  }
+  const locos = cardsUsed.locomotive ?? 0;
+  const isFerry = (route.ferryLocomotives ?? 0) > 0;
+  const canUseLocos =
+    map.locomotiveUsage === 'all' ||
+    (map.locomotiveUsage === 'tunnels-only' && Boolean(route.isTunnel)) ||
+    (map.locomotiveUsage === 'ferries-and-tunnels-only' && (isFerry || Boolean(route.isTunnel)));
+  const minLocos = route.ferryLocomotives ?? 0;
+  const colorSlots = route.length - minLocos;
+  const groupSize = route.fourForOne ? 4 : map.ferryThreeCardsPerLoco && isFerry ? 3 : 0;
+  const candidateColors: TrainColor[] = route.color === 'gray' ? map.deckColors : [route.color];
+
+  for (const color of candidateColors) {
+    const colorCards = cardsUsed[color] ?? 0;
+    const paidColor: CardColor = colorCards > 0 ? color : 'locomotive';
+
+    // One card per space: `color` cards plus locomotives, with enough locomotives for the Ferry spaces
+    if (
+      colorCards + locos === total &&
+      total === route.length &&
+      colorCards <= colorSlots &&
+      (locos === 0 || canUseLocos)
+    ) {
+      return paidColor;
+    }
+
+    // Substitutes: some cards fill spaces directly and every other card belongs to a complete group
+    if (groupSize === 0) continue;
+    const maxDirectColor = Math.min(colorCards, route.fourForOne ? route.length : colorSlots);
+    const maxDirectLocos = canUseLocos ? locos : 0;
+    for (let direct = 0; direct <= maxDirectColor; direct++) {
+      for (let directLocos = 0; directLocos <= maxDirectLocos; directLocos++) {
+        const pool = total - direct - directLocos;
+        if (pool % groupSize !== 0) continue;
+        const groups = pool / groupSize;
+        if (direct + directLocos + groups !== route.length) continue;
+        // Nordic Ferries: each group of 3 stands in for a Locomotive, so locos + groups must cover the Ferry spaces
+        if (!route.fourForOne && directLocos + groups < minLocos) continue;
+        return paidColor;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Enumerate valid card payment combinations to build a Station (Europe).
  * 1st station costs 1 card; 2nd costs 2 of same color; 3rd costs 3 of same color (locomotives wild).
  */
@@ -501,6 +571,48 @@ export function getStationPaymentOptions(
   }
 
   return options;
+}
+
+/**
+ * Europa 1912 Warehouses & Depots: if the Train Car deck and discard pile are both empty and at least one
+ * player has run out of Depots, every Warehouse is emptied and its cards are shuffled into a new draw pile.
+ */
+function emptyWarehousesIfDeckExhausted(state: GameState): GameState {
+  if (!state.warehousesAndDepots || state.phase === 'game-over') return state;
+  if (state.trainDeck.length > 0 || state.trainDiscard.length > 0) return state;
+  if (!state.players.some((p) => p.depotsRemaining === 0)) return state;
+  const stored = state.players.flatMap((p) => p.warehouseCards);
+  if (stored.length === 0) return state;
+
+  const map = getMapConfig(state.mapId);
+  const shuf = shuffleWithRng(stored, state.rngState);
+  const refilled = refillAndCheckFaceUp(
+    state.faceUpCards,
+    shuf.items,
+    [],
+    map.wipeOnThreeLocomotives,
+    shuf.rngState,
+  );
+  return {
+    ...state,
+    players: state.players.map((p) => (p.warehouseCards.length > 0 ? { ...p, warehouseCards: [] } : p)),
+    trainDeck: refilled.deck,
+    trainDiscard: refilled.discard,
+    faceUpCards: refilled.faceUp,
+    rngState: refilled.rngState,
+    log: [
+      ...state.log.slice(-60),
+      'The Train Car deck ran out: all Warehouses were emptied and shuffled into a new deck.',
+    ],
+  };
+}
+
+/** Whether any card is still available as a 2nd draw (a face-up Locomotive can't be taken as the 2nd card). */
+function canDrawSecondCard(state: GameState, map: MapRulesConfig): boolean {
+  return (
+    state.trainDeck.length + state.trainDiscard.length > 0 ||
+    state.faceUpCards.some((c) => !map.faceUpLocoCostsTwoDraws || c !== 'locomotive')
+  );
 }
 
 /** Advance turn to the next player, checking end-game trigger and final round completion. */
@@ -678,6 +790,10 @@ function executeRouteClaim(
 }
 
 export function applyAction(state: GameState, action: Action): GameState {
+  return emptyWarehousesIfDeckExhausted(applyActionToState(state, action));
+}
+
+function applyActionToState(state: GameState, action: Action): GameState {
   if (state.phase === 'game-over') {
     throw new Error('The game is already over.');
   }
@@ -729,11 +845,16 @@ export function applyAction(state: GameState, action: Action): GameState {
     // Europe initial setup / Legendary Asia initial setup / Switzerland / Nordic: removed from game.
     // Standard / mid-game: bottom of ticketDeck.
     let ticketDeck = state.ticketDeck.slice();
+    let setupReturnedTickets = state.setupReturnedTickets ?? [];
     const removeDiscarded =
       Boolean(variant.discardedTicketsRemoved) ||
       (pending.isInitial && (map.id === 'europe' || map.id === 'legendary-asia'));
     if (!removeDiscarded && discardedRegular.length > 0) {
-      ticketDeck = [...ticketDeck, ...discardedRegular];
+      if (state.phase === 'setup-tickets') {
+        setupReturnedTickets = [...setupReturnedTickets, ...discardedRegular];
+      } else {
+        ticketDeck = [...ticketDeck, ...discardedRegular];
+      }
     }
 
     const log = [
@@ -744,11 +865,19 @@ export function applyAction(state: GameState, action: Action): GameState {
     if (state.phase === 'setup-tickets') {
       const allDone = players.every((p) => !p.pendingTickets);
       if (!allDone) {
-        return { ...state, players, ticketDeck, log };
+        return { ...state, players, ticketDeck, setupReturnedTickets, log };
       }
+      // Rulebook: returned starting tickets are shuffled together and placed at the bottom of the deck
+      const shufReturned = shuffleWithRng(setupReturnedTickets, state.rngState);
+      ticketDeck = [...ticketDeck, ...shufReturned.items];
+      const setupDone: GameState = {
+        ...state,
+        rngState: shufReturned.rngState,
+        setupReturnedTickets: undefined,
+      };
       if (state.warehousesAndDepots) {
         return {
-          ...state,
+          ...setupDone,
           players,
           ticketDeck,
           phase: 'setup-depots',
@@ -757,7 +886,7 @@ export function applyAction(state: GameState, action: Action): GameState {
         };
       }
       return {
-        ...state,
+        ...setupDone,
         players,
         ticketDeck,
         phase: 'playing',
@@ -891,6 +1020,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       route,
       combinedCards,
       pending.revealedCards,
+      pending.claimDepotCityIds,
     );
   }
 
@@ -1022,17 +1152,12 @@ export function applyAction(state: GameState, action: Action): GameState {
     const drawCost = chosen === 'locomotive' && map.faceUpLocoCostsTwoDraws ? 2 : 1;
     const totalDraws = state.drawsTakenThisTurn + drawCost;
 
-    // Can the player take a 2nd draw?
-    const anySecondCardPossible =
-      refilled.deck.length + refilled.discard.length > 0 ||
-      refilled.faceUp.some((c) => !map.faceUpLocoCostsTwoDraws || c !== 'locomotive');
-
     const log = [
       ...state.log.slice(-60),
       `${activePlayer.name} drew a face-up ${chosen} card.${refilled.wipedCount > 0 ? ' (3+ Locomotives appeared — face-up display replaced!)' : ''}`,
     ];
 
-    const updated: GameState = {
+    const updated = emptyWarehousesIfDeckExhausted({
       ...state,
       players,
       faceUpCards: refilled.faceUp,
@@ -1041,9 +1166,9 @@ export function applyAction(state: GameState, action: Action): GameState {
       rngState: refilled.rngState,
       drawsTakenThisTurn: totalDraws,
       log,
-    };
+    });
 
-    if (totalDraws >= 2 || !anySecondCardPossible) {
+    if (totalDraws >= 2 || !canDrawSecondCard(updated, map)) {
       return finishPlayerTurn(updated);
     }
     return updated;
@@ -1071,13 +1196,9 @@ export function applyAction(state: GameState, action: Action): GameState {
     );
 
     const totalDraws = state.drawsTakenThisTurn + 1;
-    const anySecondCardPossible =
-      drawRes.deck.length + drawRes.discard.length > 0 ||
-      state.faceUpCards.some((c) => !map.faceUpLocoCostsTwoDraws || c !== 'locomotive');
-
     const log = [...state.log.slice(-60), `${activePlayer.name} drew a card from the deck.`];
 
-    const updated: GameState = {
+    const updated = emptyWarehousesIfDeckExhausted({
       ...state,
       players,
       trainDeck: drawRes.deck,
@@ -1085,9 +1206,9 @@ export function applyAction(state: GameState, action: Action): GameState {
       rngState: drawRes.rngState,
       drawsTakenThisTurn: totalDraws,
       log,
-    };
+    });
 
-    if (totalDraws >= 2 || !anySecondCardPossible) {
+    if (totalDraws >= 2 || !canDrawSecondCard(updated, map)) {
       return finishPlayerTurn(updated);
     }
     return updated;
@@ -1137,11 +1258,14 @@ export function applyAction(state: GameState, action: Action): GameState {
     const avail = isRouteAvailableForPlayer(state, activePlayer.id, route);
     if (!avail.ok) throw new Error(avail.reason ?? 'Route not available.');
 
-    const validOptions = getClaimPaymentOptions(state, activePlayer.id, route.id);
-    const matchingOption = validOptions.find((opt) =>
-      ALL_CARD_COLORS.every((c) => (opt.cardsUsed[c] ?? 0) === (action.cardsUsed[c] ?? 0)),
-    );
-    if (!matchingOption) {
+    const cardsUsed: Partial<Record<CardColor, number>> = {};
+    for (const c of ALL_CARD_COLORS) {
+      const n = action.cardsUsed[c] ?? 0;
+      if (n > (activePlayer.hand[c] ?? 0)) throw new Error(`Not enough ${c} cards in hand.`);
+      if (n > 0) cardsUsed[c] = n;
+    }
+    const playedColor = getClaimPaymentColor(map, route, cardsUsed);
+    if (!playedColor) {
       throw new Error('Invalid card combination for claiming this route.');
     }
 
@@ -1149,7 +1273,6 @@ export function applyAction(state: GameState, action: Action): GameState {
     if (route.isTunnel) {
       const revealRes = drawCardsFromDeck(state.trainDeck, state.trainDiscard, 3, state.rngState);
       const revealed = revealRes.drawn;
-      const playedColor = matchingOption.baseColor;
 
       // Count extra cards triggered by the 3 revealed tunnel cards:
       // Rulebook: if claimed exclusively with locomotives, only revealed locomotives trigger a match.
@@ -1176,7 +1299,7 @@ export function applyAction(state: GameState, action: Action): GameState {
           nextBaseState,
           state.currentPlayerIndex,
           route,
-          matchingOption.cardsUsed,
+          cardsUsed,
           revealed,
           action.claimDepotCityIds,
         );
@@ -1184,8 +1307,8 @@ export function applyAction(state: GameState, action: Action): GameState {
 
       // Check if player even has enough extra cards in hand to possibly pay
       const initColorUsed =
-        playedColor === 'locomotive' ? 0 : (matchingOption.cardsUsed[playedColor] ?? 0);
-      const initLocoUsed = matchingOption.cardsUsed.locomotive ?? 0;
+        playedColor === 'locomotive' ? 0 : (cardsUsed[playedColor] ?? 0);
+      const initLocoUsed = cardsUsed.locomotive ?? 0;
       const remColor =
         playedColor === 'locomotive' ? 0 : (activePlayer.hand[playedColor] ?? 0) - initColorUsed;
       const remLoco = (activePlayer.hand.locomotive ?? 0) - initLocoUsed;
@@ -1207,7 +1330,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       }
 
       const fullInit: Record<CardColor, number> = emptyHand();
-      for (const c of ALL_CARD_COLORS) fullInit[c] = matchingOption.cardsUsed[c] ?? 0;
+      for (const c of ALL_CARD_COLORS) fullInit[c] = cardsUsed[c] ?? 0;
 
       return {
         ...nextBaseState,
@@ -1219,6 +1342,7 @@ export function applyAction(state: GameState, action: Action): GameState {
           initialCards: fullInit,
           revealedCards: revealed,
           extraCountRequired: extraCount,
+          ...(action.claimDepotCityIds?.length ? { claimDepotCityIds: action.claimDepotCityIds } : {}),
         },
         log: [
           ...state.log.slice(-60),
@@ -1231,7 +1355,7 @@ export function applyAction(state: GameState, action: Action): GameState {
       state,
       state.currentPlayerIndex,
       route,
-      matchingOption.cardsUsed,
+      cardsUsed,
       [],
       action.claimDepotCityIds,
     );

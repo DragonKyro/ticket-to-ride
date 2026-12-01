@@ -212,12 +212,14 @@ export const useNetworkStore = create<NetStore>((set, get) => {
     return c === 'lobby' || c === 'in-game';
   });
   registerBroadcastHandler((action, before, at) => sync?.local(action, before, at));
-  registerDispatchGuard((action: Action) => {
+  registerDispatchGuard((action: Action, origin) => {
     const s = get();
     if (s.connection !== 'in-game') return null;
     if (s.role === 'spectator') return "You're watching this game, not playing in it.";
     const owner = s.uuidForPlayer(action.playerId);
-    if (owner === s.myUuid || (owner === null && s.role === 'host')) return null;
+    if (owner === s.myUuid) return null;
+    // Bot seats have no owner; only the host's AI driver plays them
+    if (owner === null && s.role === 'host' && origin.byBot) return null;
     return "That's another player's seat.";
   });
 

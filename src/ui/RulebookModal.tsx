@@ -35,7 +35,7 @@ const RULE_TOPICS: RuleTopic[] = [
     bullets: [
       'Standard 1910: Uses only the 35 new 1910 tickets and replaces Longest Path with the 15-point Globetrotter bonus card.',
       'The Mega Game: Uses all 69 tickets and BOTH Longest Path (+10) and Globetrotter (+15). Deal 5 tickets at start (keep at least 3); draw 4 during game (keep at least 1).',
-      'Big Cities: Uses the 35 tickets featuring at least one Big City (Chicago, Dallas, Houston, Los Angeles, Miami, New York, Seattle). Deal 4 (keep at least 2); draw 4 (keep at least 1).',
+      'Big Cities: Uses the 35 tickets featuring at least one Big City (Chicago, Dallas, Houston, Los Angeles, Miami, New York, Seattle). Deal 4 (keep at least 2); draw 4 (keep at least 1). Longest Continuous Path (+10) stays in play.',
     ],
   },
   {

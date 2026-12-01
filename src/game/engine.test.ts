@@ -487,3 +487,182 @@ describe('Nordic Countries, Switzerland, India, Legendary Asia & City Series Rul
     expect(g.winnerIds.length).toBeGreaterThan(0);
   });
 });
+
+describe('Rulebook audit fixes', () => {
+  function startGame(options: Parameters<typeof createGame>[0], keep = 2) {
+    let g = createGame(options);
+    for (const p of g.players) {
+      g = applyAction(g, {
+        type: 'keepTickets',
+        playerId: p.id,
+        keptTicketIds: p.pendingTickets!.tickets.slice(0, keep).map((t) => t.id),
+      });
+    }
+    return g;
+  }
+
+  it('cashes in Depots on a Tunnel claim that needed extra cards', () => {
+    let g = startGame({
+      mapId: 'europe',
+      variantId: 'standard',
+      warehousesAndDepots: true,
+      playerNames: ['A', 'B'],
+      playerColors: ['red', 'blue'],
+      playerTypes: ['human', 'human'],
+      seed: 21,
+    });
+    g = applyAction(g, { type: 'placeDepot', playerId: 'p1', cityId: 'venezia' });
+    g = applyAction(g, { type: 'placeDepot', playerId: 'p0', cityId: 'berlin' });
+    g.players[0]!.hand = { ...emptyHand(), green: 4 };
+    g.players[1]!.warehouseCards = ['red', 'red'];
+    g.trainDeck = ['green', 'blue', 'blue', ...g.trainDeck];
+
+    g = applyAction(g, {
+      type: 'claimRoute',
+      playerId: 'p0',
+      routeId: 'zur-ven',
+      cardsUsed: { green: 2 },
+      claimDepotCityIds: ['venezia'],
+    });
+    expect(g.phase).toBe('tunnel-resolve');
+    g = applyAction(g, { type: 'resolveTunnel', playerId: 'p0', accept: true, extraCards: { green: 1 } });
+
+    expect(g.claimedRoutes['zur-ven']).toBe('p0');
+    expect(g.players[0]!.hand.red).toBe(2);
+    expect(g.players[0]!.depotsRemaining).toBe(3);
+    expect(g.players[1]!.warehouseCards).toEqual([]);
+  });
+
+  it('builds the Europe Expanded deck from the original tickets plus only the new 1912 regular routes', () => {
+    const g = createGame({
+      mapId: 'europe',
+      variantId: 'expanded-1912',
+      playerNames: ['A', 'B'],
+      playerColors: ['red', 'blue'],
+      playerTypes: ['human', 'human'],
+      seed: 22,
+    });
+    const regular = [...g.ticketDeck, ...g.players.flatMap((p) => p.pendingTickets!.tickets)];
+    for (const t of regular) {
+      const sets = t.sets ?? ['base'];
+      expect(sets.includes('base') || !sets.includes('big-cities-1912'), `${t.id} is a new Big City ticket`).toBe(true);
+    }
+    const expected = getMapConfig('europe').tickets.filter((t) => {
+      const sets = t.sets ?? ['base'];
+      return !t.isLong && (sets.includes('base') || !sets.includes('big-cities-1912'));
+    });
+    expect(regular.length).toBe(expected.length);
+  });
+
+  it('breaks a tie only in favour of the Longest Path holder; otherwise the tied players share', () => {
+    const g = createGame({
+      mapId: 'usa',
+      playerNames: ['A', 'B', 'C'],
+      playerColors: ['red', 'blue', 'green'],
+      playerTypes: ['human', 'human', 'human'],
+      seed: 23,
+    });
+    // A: 3-long path, B: two 2-long routes, C: the 4-long Longest Path (17 pts, behind A and B)
+    g.claimedRoutes = { 'van-cal': 'p0', 'lax-lvs': 'p1', 'den-sfe': 'p1', 'win-dul': 'p2' };
+    g.players[0]!.tickets = [{ id: 'tA', from: 'vancouver', to: 'calgary', points: 20 }];
+    g.players[1]!.tickets = [{ id: 'tB', from: 'los_angeles', to: 'las_vegas', points: 20 }];
+    g.players[2]!.tickets = [];
+
+    const { breakdowns, winnerIds } = computeFinalScores(g);
+    expect(breakdowns.map((b) => b.totalScore)).toEqual([24, 24, 17]);
+    expect(breakdowns[2]!.longestPathBonus).toBe(10);
+    expect(winnerIds).toEqual(['p0', 'p1']);
+
+    // Big Cities keeps the standard Longest Path bonus
+    expect(getMapConfig('usa').variants.find((v) => v.id === 'big-cities')!.longestPathBonus).toBe(10);
+  });
+
+  it('lets Nordic players choose their own substitute cards', () => {
+    const g = startGame({
+      mapId: 'nordic',
+      playerNames: ['A', 'B'],
+      playerColors: ['red', 'blue'],
+      playerTypes: ['human', 'human'],
+      seed: 24,
+    });
+
+    // hon-kir: 3 green with 1 Ferry space. Keep the Locomotive and pay 3 cards for it instead.
+    g.players[0]!.hand = { ...emptyHand(), green: 2, red: 2, blue: 3, locomotive: 1 };
+    expect(() =>
+      applyAction(g, { type: 'claimRoute', playerId: 'p0', routeId: 'hon-kir', cardsUsed: { green: 2, red: 2 } }),
+    ).toThrow(/Invalid card combination/);
+    const ferry = applyAction(g, {
+      type: 'claimRoute',
+      playerId: 'p0',
+      routeId: 'hon-kir',
+      cardsUsed: { green: 2, red: 1, blue: 2 },
+    });
+    expect(ferry.claimedRoutes['hon-kir']).toBe('p0');
+    expect(ferry.players[0]!.hand).toMatchObject({ locomotive: 1, red: 1, blue: 1, green: 0 });
+
+    // Murmansk–Lieksa: 7 green + any 8 cards, here chosen as 4 blue + 4 Locomotives (keeping the reds)
+    g.players[0]!.hand = { ...emptyHand(), green: 7, red: 4, blue: 4, locomotive: 4 };
+    const mur = applyAction(g, {
+      type: 'claimRoute',
+      playerId: 'p0',
+      routeId: 'mur-lie',
+      cardsUsed: { green: 7, blue: 4, locomotive: 4 },
+    });
+    expect(mur.claimedRoutes['mur-lie']).toBe('p0');
+    expect(mur.players[0]!.hand.red).toBe(4);
+  });
+
+  it('empties every Warehouse into a new deck when the cards run out and a player has no Depots left', () => {
+    let g = startGame({
+      mapId: 'europe',
+      variantId: 'standard',
+      warehousesAndDepots: true,
+      playerNames: ['A', 'B'],
+      playerColors: ['red', 'blue'],
+      playerTypes: ['human', 'human'],
+      seed: 25,
+    });
+    g = applyAction(g, { type: 'placeDepot', playerId: 'p1', cityId: 'paris' });
+    g = applyAction(g, { type: 'placeDepot', playerId: 'p0', cityId: 'berlin' });
+    g.trainDeck = [];
+    g.trainDiscard = [];
+    g.faceUpCards = ['green', 'green', 'yellow', 'yellow', 'white'];
+    g.players[1]!.depotsRemaining = 0;
+    g.players[0]!.warehouseCards = ['red', 'blue'];
+
+    g = applyAction(g, { type: 'drawFaceUpCard', playerId: 'p0', slotIndex: 0 });
+    expect(g.players[0]!.warehouseCards).toEqual([]);
+    expect(g.faceUpCards.length).toBe(5);
+    expect(g.trainDeck.length).toBe(1);
+    // The reshuffled deck means a 2nd draw is still available this turn
+    expect(g.currentPlayerIndex).toBe(0);
+    expect(g.drawsTakenThisTurn).toBe(1);
+  });
+
+  it('shuffles returned starting tickets together onto the bottom of the deck once everyone has chosen', () => {
+    let g = createGame({
+      mapId: 'usa',
+      playerNames: ['A', 'B'],
+      playerColors: ['red', 'blue'],
+      playerTypes: ['human', 'human'],
+      seed: 26,
+    });
+    const returned = g.players.flatMap((p) => p.pendingTickets!.tickets.slice(2).map((t) => t.id));
+    const deckBefore = g.ticketDeck.length;
+
+    g = applyAction(g, {
+      type: 'keepTickets',
+      playerId: 'p0',
+      keptTicketIds: g.players[0]!.pendingTickets!.tickets.slice(0, 2).map((t) => t.id),
+    });
+    expect(g.ticketDeck.length).toBe(deckBefore);
+    g = applyAction(g, {
+      type: 'keepTickets',
+      playerId: 'p1',
+      keptTicketIds: g.players[1]!.pendingTickets!.tickets.slice(0, 2).map((t) => t.id),
+    });
+    expect(g.ticketDeck.length).toBe(deckBefore + returned.length);
+    expect(new Set(g.ticketDeck.slice(-returned.length).map((t) => t.id))).toEqual(new Set(returned));
+    expect(g.setupReturnedTickets).toBeUndefined();
+  });
+});

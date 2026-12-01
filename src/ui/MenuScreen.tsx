@@ -3,8 +3,8 @@ import { MAP_LIST, getMapConfig } from '@/game/maps';
 import type { MapId, PlayerColor, VariantId } from '@/game/types';
 import { useGameStore } from '@/store/gameStore';
 import { useNetworkStore, warmUpNetwork } from '@/store/networkStore';
-import { PLAYER_COLOR_HEX } from './BoardMap';
 import { RulebookModal } from './RulebookModal';
+import { BrandMark, Icon, MapThumbnail, PLAYER_COLOR_HEX } from './svgArt';
 
 const DEFAULT_COLORS: PlayerColor[] = ['red', 'blue', 'green', 'yellow', 'black', 'purple'];
 
@@ -78,21 +78,35 @@ export const MenuScreen: React.FC = () => {
     <div className="menu-container">
       <div className="menu-card">
         <header className="menu-header">
-          <div>
-            <h1>🚂 Ticket to Ride — All Maps &amp; Expansions</h1>
-            <p className="muted-sub">
-              Play Solo vs Heuristic Bots, Pass-and-Play Hot-Seat, or Online Multiplayer via Firebase
-            </p>
+          <div className="menu-title-block">
+            <BrandMark size={52} />
+            <div>
+              <h1>Ticket to Ride — All Maps &amp; Expansions</h1>
+              <p className="muted-sub">
+                Play Solo vs Heuristic Bots, Pass-and-Play Hot-Seat, or Online Multiplayer via Firebase
+              </p>
+            </div>
           </div>
           <button className="btn btn-secondary" onClick={() => setShowRules(true)}>
-            📖 Rulebooks (29 Official PDFs)
+            <Icon name="book" size={16} /> Rulebooks (29 Official PDFs)
           </button>
         </header>
+        <div className="menu-rail" aria-hidden>
+          <div className="menu-rail-track">
+            <span className="menu-rail-train">
+              <Icon name="loco" size={22} strokeWidth={1.6} />
+            </span>
+          </div>
+        </div>
 
         {errorMessage && (
           <div className="error-toast" onClick={clearError}>
-            <span>⚠️ {errorMessage}</span>
-            <button className="btn-close">✕</button>
+            <span>
+              <Icon name="warning" size={14} /> {errorMessage}
+            </span>
+            <button className="btn-close" aria-label="Dismiss">
+              <Icon name="close" size={14} />
+            </button>
           </div>
         )}
 
@@ -108,6 +122,7 @@ export const MenuScreen: React.FC = () => {
                   className={`map-picker-card ${active ? 'selected' : ''}`}
                   onClick={() => handleSelectMap(m.id)}
                 >
+                  <MapThumbnail map={m} />
                   <div className="map-card-top">
                     <strong>{m.name}</strong>
                     <span className="map-players-badge">
@@ -192,7 +207,8 @@ export const MenuScreen: React.FC = () => {
                       )
                     }
                   >
-                    {seat.type === 'human' ? '👤 Human' : '🤖 Bot'}
+                    <Icon name={seat.type === 'human' ? 'user' : 'bot'} size={13} />{' '}
+                    {seat.type === 'human' ? 'Human' : 'Bot'}
                   </button>
                   <div className="color-swatches">
                     {DEFAULT_COLORS.map((col) => (
@@ -207,8 +223,12 @@ export const MenuScreen: React.FC = () => {
                     ))}
                   </div>
                   {seats.length > selectedMap.minPlayers && (
-                    <button className="btn btn-xs btn-danger" onClick={() => removeSeat(idx)}>
-                      ✕
+                    <button
+                      className="btn btn-xs btn-danger"
+                      onClick={() => removeSeat(idx)}
+                      aria-label={`Remove ${seat.name}`}
+                    >
+                      <Icon name="close" size={12} strokeWidth={2.4} />
                     </button>
                   )}
                 </div>
@@ -216,7 +236,7 @@ export const MenuScreen: React.FC = () => {
             </div>
 
             <button className="btn btn-primary btn-lg full-width" onClick={handleStartLocal}>
-              🚂 Start Game on {selectedMap.name}
+              <Icon name="loco" size={18} /> Start Game on {selectedMap.name}
             </button>
           </section>
 
@@ -248,7 +268,7 @@ export const MenuScreen: React.FC = () => {
                 })
               }
             >
-              🌐 Create Online Room
+              <Icon name="globe" size={16} /> Create Online Room
             </button>
 
             <div className="join-divider">or join an existing room</div>

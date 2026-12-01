@@ -104,6 +104,11 @@ export interface MapRulesConfig {
   stationsPerPlayer: number;
   /** Route length -> points table */
   routeScoring: Record<number, number>;
+  /**
+   * Final tiebreaker after most completed tickets. 'longest-path-card' (default): a tied player holding
+   * the Longest Path bonus wins, otherwise the tie is shared. 'none': tied players share the victory.
+   */
+  tiebreaker?: 'longest-path-card' | 'longest-path-length' | 'mountain-routes' | 'none';
   /** End-game trigger threshold (default 2 trains left) */
   endGameTrainThreshold: number;
   /** Available variants for this map */
@@ -172,6 +177,8 @@ export interface PendingTunnelClaim {
   initialCards: Record<CardColor, number>;
   revealedCards: CardColor[];
   extraCountRequired: number;
+  /** Depot cities the player chose to cash in once the tunnel is paid for (Warehouses & Depots) */
+  claimDepotCityIds?: string[];
 }
 
 export interface PendingParisFlagChoice {
@@ -235,6 +242,8 @@ export interface GameState {
   trainDiscard: CardColor[];
   faceUpCards: CardColor[];
   ticketDeck: TicketDef[];
+  /** Starting tickets returned during setup; shuffled together onto the bottom of the deck once everyone has chosen */
+  setupReturnedTickets?: TicketDef[];
   /** routeId -> playerId who claimed it */
   claimedRoutes: Record<string, string>;
   /** cityId -> playerId who placed a Station there */

@@ -200,6 +200,7 @@ export const NORDIC_MAP: MapRulesConfig = {
   ferryThreeCardsPerLoco: true,
   stationsPerPlayer: 0,
   routeScoring: { 1: 1, 2: 2, 3: 4, 4: 7, 5: 10, 6: 15, 9: 27 },
+  tiebreaker: 'longest-path-length',
   endGameTrainThreshold: 2,
   variants: [
     {

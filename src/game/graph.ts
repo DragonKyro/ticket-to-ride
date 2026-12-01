@@ -508,9 +508,7 @@ export function computeFinalScores(state: GameState): {
   // Determine winner(s) with official rulebook tiebreakers:
   // 1. Highest totalScore
   // 2. Most completed Destination Tickets
-  // 3. Map-specific:
-  //    - Legendary Asia: most Mountain routes claimed
-  //    - Standard/Europe/Nordic/Switzerland/India: Longest Continuous Path
+  // 3. Map-specific (`map.tiebreaker`); any players still tied share the victory
   const maxScore = Math.max(...rawBreakdowns.map((b) => b.totalScore));
   let contenders = rawBreakdowns.filter((b) => b.totalScore === maxScore);
   if (contenders.length > 1) {
@@ -518,7 +516,8 @@ export function computeFinalScores(state: GameState): {
     contenders = contenders.filter((b) => b.completedTicketCount === maxCompleted);
   }
   if (contenders.length > 1) {
-    if (state.mapId === 'legendary-asia') {
+    const tiebreaker = map.tiebreaker ?? 'longest-path-card';
+    if (tiebreaker === 'mountain-routes') {
       const playerById = new Map(state.players.map((p) => [p.id, p]));
       const maxMtn = Math.max(
         ...contenders.map((b) => playerById.get(b.playerId)?.mountainRoutesClaimed ?? 0),
@@ -526,9 +525,13 @@ export function computeFinalScores(state: GameState): {
       contenders = contenders.filter(
         (b) => (playerById.get(b.playerId)?.mountainRoutesClaimed ?? 0) === maxMtn,
       );
-    } else {
+    } else if (tiebreaker === 'longest-path-length') {
       const maxPath = Math.max(...contenders.map((b) => b.longestPathLength));
       contenders = contenders.filter((b) => b.longestPathLength === maxPath);
+    } else if (tiebreaker === 'longest-path-card') {
+      // Only a tied player holding the Longest Path bonus wins; if none of them holds it, they share
+      const holders = contenders.filter((b) => b.longestPathBonus > 0);
+      if (holders.length > 0) contenders = holders;
     }
   }
 
