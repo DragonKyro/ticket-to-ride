@@ -26,5 +26,8 @@ Web implementation of **Ticket to Ride** and its expansions, hosted on GitHub Pa
   - `ai.ts` — heuristic bot player (`aiPlayerToAct`, `chooseAction`)
 - `src/net/` — Firebase Realtime Database room transport (`DB_ROOT = 'ticket-to-ride'`), in-memory `fakeTransport.ts` for tests, persistent UUID (`ticket-to-ride.uuid`), and `?room=CODE` URL helpers.
 - `src/store/` — Zustand stores (`gameStore.ts`, `networkStore.ts`, `actionSync.ts`).
-- `src/ui/` — React components (`App.tsx`, `MenuScreen.tsx`, `LobbyScreen.tsx`, `GameScreen.tsx`, `BoardMap.tsx`, `RulebookModal.tsx`, `AIDriver.tsx`).
+- `src/ui/` — React components (`App.tsx`, `MenuScreen.tsx`, `LobbyScreen.tsx`, `GameScreen.tsx`, `ClaimPanel.tsx`, `GameModals.tsx`, `BoardMap.tsx`, `RulebookModal.tsx`, `AIDriver.tsx`).
+  - Shared art and animation: `svgArt.tsx` (palette, line icons, card faces, brand mark), `GamePieces.tsx` (hand/market cards, ticket stubs, player rows with one-shot pulses), `fx.ts` (Web Animations helpers). Reuse these for new UI instead of emojis or ad-hoc styles.
+  - `BoardMap.tsx` memoizes routes and cities and keeps static board art on its own layer; avoid per-element SVG filters and looping animations (animate transform/opacity once).
+  - Gate every game control on whether this screen controls the active player (`controls()` in `GameScreen.tsx`); bots act only through `AIDriver` (`dispatch(action, { byBot: true })`).
 - `docs/` — official Days of Wonder rulebook PDFs (gitignored, local reference).

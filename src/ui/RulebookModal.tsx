@@ -10,58 +10,29 @@ interface RuleTopic {
 
 const RULE_TOPICS: RuleTopic[] = [
   {
-    id: 'base',
-    title: 'USA (Base Game)',
-    pdfFile: 'base rules.pdf',
+    id: 'usa',
+    title: 'USA (Base Game & 1910)',
+    pdfFile: 'base rules.pdf / usa 1910 rules.pdf',
     summary:
-      '2–5 players compete to connect North American cities. Each player starts with 45 plastic trains, 4 Train Car cards, and 4 Destination Tickets (keep at least 2).',
+      '2–5 players compete to connect North American cities. Includes Base Game, Standard 1910, Mega Game (69 tickets), and Big Cities.',
     bullets: [
-      'On your turn, perform exactly ONE of 3 actions: Draw Train Car Cards, Claim 1 Route, or Draw Destination Tickets.',
-      'Draw Train Cards: Draw up to 2 cards from the 5 face-up cards or the top of the deck. Taking a face-up Locomotive costs your entire turn (must be your 1st draw). A blind-drawn Locomotive from the deck counts as only 1 card.',
-      'If at any time 3 or more of the 5 face-up cards are Locomotives, all 5 are immediately discarded and replaced with 5 new cards.',
-      'Claim a Route: Play a set of cards of the matching color equal to the route length (Locomotives are wild). In 2–3 player games, only 1 track of a Double Route can be claimed.',
-      'Route Scoring: Length 1 = 1 pt, 2 = 2 pts, 3 = 4 pts, 4 = 7 pts, 5 = 10 pts, 6 = 15 pts.',
-      'Draw Tickets: Draw 3 Destination Tickets and keep at least 1.',
-      'Game End: When a player has 0, 1, or 2 trains left at the end of their turn, every player (including that player) gets 1 final turn.',
-      'Longest Continuous Path: +10 bonus points (all tied players receive 10 pts).',
-    ],
-  },
-  {
-    id: '1910',
-    title: 'USA 1910 Expansion',
-    pdfFile: 'usa 1910 rules.pdf',
-    summary:
-      'Adds 35 new 1910 Destination Tickets, 4 Mystery Train tickets, and the 15-point Globetrotter bonus card for Most Completed Tickets.',
-    bullets: [
-      'Standard 1910: Uses only the 35 new 1910 tickets and replaces Longest Path with the 15-point Globetrotter bonus card.',
-      'The Mega Game: Uses all 69 tickets and BOTH Longest Path (+10) and Globetrotter (+15). Deal 5 tickets at start (keep at least 3); draw 4 during game (keep at least 1).',
-      'Big Cities: Uses the 35 tickets featuring at least one Big City (Chicago, Dallas, Houston, Los Angeles, Miami, New York, Seattle). Deal 4 (keep at least 2); draw 4 (keep at least 1). Longest Continuous Path (+10) stays in play.',
+      'On your turn, perform 1 of 3 actions: Draw Train Car Cards, Claim 1 Route, or Draw Destination Tickets.',
+      'Taking a face-up Locomotive costs your entire turn (must be your 1st draw). If 3+ of the 5 face-up cards are Locomotives, all 5 are discarded and replaced.',
+      'Route Scoring: 1 = 1 pt, 2 = 2 pts, 3 = 4 pts, 4 = 7 pts, 5 = 10 pts, 6 = 15 pts.',
+      'USA 1910 adds the 15-point Globetrotter bonus, Mega Game (deal 5 keep ≥3; draw 4 keep ≥1; both Longest Path +10 and Globetrotter +15), and Big Cities.',
     ],
   },
   {
     id: 'europe',
-    title: 'Ticket to Ride: Europe',
-    pdfFile: 'europe rules.pdf',
+    title: 'Europe & Europa 1912',
+    pdfFile: 'europe rules.pdf / europe 1912 rules.pdf',
     summary:
-      '2–5 players across turn-of-the-century Europe. Introduces Ferries, Tunnels, Train Stations, Long Routes, and an 8-space tunnel route worth 21 points.',
+      '2–5 players across Europe with Ferries, Tunnels, Stations, Long Routes, and Europa 1912 Warehouses & Depots.',
     bullets: [
-      'Setup: Deal 1 Long Ticket and 3 Regular Tickets to each player; keep at least 2 (discarded tickets and unused Long Tickets are removed from the game).',
-      'Ferries: Gray routes across water with 1 or 2 Locomotive icons. You must play a Locomotive card for each icon, plus a single-color set for the remaining spaces.',
-      'Tunnels: Play the required cards first, then reveal the top 3 cards of the Train deck. Each revealed card matching the color played (or Locomotive) requires 1 extra card. If claimed exclusively with Locomotives, only revealed Locomotives trigger extra cards! If you cannot or choose not to pay, take your cards back and your turn ends.',
-      'Build a Station (4th turn action): Build up to 3 Stations on unoccupied cities. 1st costs 1 card, 2nd costs 2 of same color, 3rd costs 3 of same color. Each unused Station is worth +4 points at game end; each built Station lets you use 1 opponent-claimed route into that city to help complete your Tickets.',
-    ],
-  },
-  {
-    id: 'europe-1912',
-    title: 'Europa 1912 (Warehouses & Depots)',
-    pdfFile: 'europe 1912 rules.pdf',
-    summary:
-      'Adds 55 new European tickets (Expanded, Mega Europe, Big Cities of Europe) plus the modular Warehouses & Depots rules playable on any map!',
-    bullets: [
-      'Each player starts with 1 Warehouse and 5 Depots. Before play begins (after keeping starting tickets), in counter-clockwise order from the last player, each player places 1 Depot on any empty city.',
-      'Whenever you take the Draw Train Cards action, you must FIRST draw the top card of the Train deck without looking at it and place it into any player’s Warehouse.',
-      'When you claim a route into a city containing a player’s Depot, you may discard 1 of your unused Depots to take all Train cards from that player’s Warehouse!',
-      'At game end, the player(s) with the most unused Depots score +10 bonus points.',
+      'Ferries require 1 Locomotive per Locomotive symbol plus a single-color set for remaining spaces.',
+      'Tunnels reveal the top 3 cards of the Train deck; each card matching the played color (or Locomotive) requires 1 extra card.',
+      'Stations (up to 3 per player, costing 1/2/3 matching cards): worth +4 pts each if unused, or borrow 1 opponent route into that city for tickets.',
+      'Europa 1912 Warehouses & Depots: place 1 card into a Warehouse before drawing; discard an unused Depot when claiming into a Depot city to take that Warehouse’s cards (+10 pts for most unused Depots).',
     ],
   },
   {
@@ -69,13 +40,10 @@ const RULE_TOPICS: RuleTopic[] = [
     title: 'Nordic Countries',
     pdfFile: 'nordic countries rules.pdf',
     summary:
-      '2–3 players across Denmark, Finland, Norway, and Sweden with 40 trains per player and unique Locomotive & Ferry rules.',
+      '2–3 players, 40 trains per player, Ferries, Tunnels, and the 9-space Murmansk–Lieksa route (27 pts).',
     bullets: [
-      'Double Routes: Both tracks are open in 3-player games; only 1 track can be claimed in 2-player games.',
-      'Locomotives: You CAN draw 2 face-up Locomotives on a turn, and 3 face-up Locomotives do NOT wipe the display! However, Locomotives can ONLY be played on Ferry and Tunnel routes (never regular routes).',
-      'Ferries: Any 3 cards from your hand can substitute for 1 required Locomotive card.',
-      'Murmansk – Lieksa (9 spaces = 27 pts): Any 4 cards can substitute for 1 card of the color you are playing.',
-      'Globetrotter Bonus: +10 points to the player(s) with the most completed Destination Tickets.',
+      'You may draw 2 face-up Locomotives on a turn, and 3 face-up Locomotives do NOT wipe the display.',
+      'Locomotives may ONLY be used on Ferries and Tunnels. Any 3 cards can substitute for 1 Locomotive on a Ferry; any 4 cards can substitute for 1 color card on Murmansk–Lieksa.',
     ],
   },
   {
@@ -83,12 +51,10 @@ const RULE_TOPICS: RuleTopic[] = [
     title: 'Switzerland',
     pdfFile: 'switzerland rules.pdf',
     summary:
-      '2–3 players, 40 trains per player, heavy alpine Tunnels, and Neighboring Country tickets (France, Germany, Italy, Austria).',
+      '2–3 players, 40 trains per player, Tunnels-only Locomotives, and multi-value Country Tickets.',
     bullets: [
-      'Double Routes: Both tracks are open in 3-player games; only 1 track in 2-player games.',
-      'Locomotives: Face-up Locomotives count as 1 normal draw (you can draw 2 face-up Locomotives!), and Locomotives can ONLY be played on Tunnel routes.',
-      'Tickets: Deal 5 at start (keep at least 2); draw 3 during game (keep at least 1). Discarded tickets are removed from the game.',
-      'Country Tickets: Score the highest value among connected countries on that ticket, or deduct the lowest value if none of the listed countries is connected.',
+      'Face-up Locomotives count as 1 normal draw, and Locomotives can ONLY be played on Tunnel routes.',
+      'City-to-Country and Country-to-Country tickets score the highest connected country value, or deduct the lowest value if none connected.',
     ],
   },
   {
@@ -96,35 +62,166 @@ const RULE_TOPICS: RuleTopic[] = [
     title: 'India (1911) — Mandala',
     pdfFile: 'india rules.pdf',
     summary:
-      '2–4 players, 45 trains per player. Features the Grand Tour of India (Mandala) bonus for connecting ticket cities via 2 distinct paths!',
+      '2–4 players, 45 trains per player, Ferries, and the Grand Tour of India (Mandala) bonus.',
     bullets: [
-      'Double Routes: Open only in 4-player games (closed after 1st claimed in 2- and 3-player games).',
-      'Grand Tour of India (Mandala) Bonus: Any completed Destination Ticket whose two cities are linked by at least 2 distinct continuous paths of your trains (sharing no claimed routes) counts toward your Mandala bonus: 1 ticket = +5, 2 = +10, 3 = +20, 4 = +30, 5+ = +40 points!',
-      'Indian Express Bonus: +10 points for Longest Continuous Path.',
+      'Completed tickets connected via at least 2 distinct continuous paths sharing no claimed routes earn the Mandala bonus: 1 = +5, 2 = +10, 3 = +20, 4 = +30, 5+ = +40 points!',
     ],
   },
   {
     id: 'legendary-asia',
-    title: 'Legendary Asia',
-    pdfFile: 'legendary asia rules.pdf',
+    title: 'Legendary Asia & Team Asia',
+    pdfFile: 'legendary asia rules.pdf / team asia rules.pdf',
     summary:
-      '2–5 players, 45 trains per player. Features Mountain Routes that wear down trains for immediate bonus points and the Asian Explorer bonus.',
+      'Legendary Asia features Mountain Routes (+2 pts per discarded train) & Asian Explorer (+10 pts). Team Asia features 2v2 / 2v2v2 team play with shared cardholders and 4–6 card Himalayan Tunnels.',
     bullets: [
-      'Setup: Deal 1 Long Ticket and 3 Regular Tickets (keep at least 2).',
-      'Mountain Routes (marked with ✕): Claiming a Mountain Route requires discarding 1 extra plastic train from your supply per ✕ onto the Mountain Crossing area, immediately scoring +2 points per discarded train!',
-      'Asian Explorer Bonus: +10 points to the player(s) who connect the most cities in a single continuous network of their trains.',
+      'Legendary Asia: Mountain routes with ✕ symbols require discarding 1 extra plastic train per ✕ to the Mountain Crossing area for +2 points each.',
+      'Team Asia: 27 trains per teammate. When drawing 2 cards, 1 goes to your hand and 1 goes to your Team Cardholder. When keeping tickets, 1 goes to your Team Ticket rack.',
+    ],
+  },
+  {
+    id: 'heart-of-africa',
+    title: 'The Heart of Africa',
+    pdfFile: 'heart of africa rules.pdf',
+    summary:
+      '2–5 players, 45 Terrain Cards (Desert/Savanna, Jungle/Forest, Mountain/Cliff) that double route points!',
+    bullets: [
+      'Desert/Savanna matches Yellow/Orange/Red; Jungle/Forest matches Purple/Blue/Green; Mountain/Cliff matches White/Gray/Black.',
+      'When claiming a route, if you have at least as many Terrain cards of that type as any opponent, spend 1 Terrain card (length 1–3) or 2 Terrain cards (length 4–6) to DOUBLE the route points!',
+    ],
+  },
+  {
+    id: 'nederland',
+    title: 'Nederland',
+    pdfFile: 'nederland rules.pdf',
+    summary:
+      '2–5 players, 40 trains, Bridge Toll Tokens (30 per player), always-open Double Routes, and Loans.',
+    bullets: [
+      'All double routes are open at all player counts. Claiming the 1st track pays the Bridge Toll to the Bank; claiming the 2nd track pays the Bridge Toll to the owner of the 1st track!',
+      'If unable to pay a toll, you must take a Loan card (−5 pts and disqualifies you from the 55 / 35 / 20 / 10 pt Bridge Toll Bonus).',
+    ],
+  },
+  {
+    id: 'united-kingdom',
+    title: 'United Kingdom',
+    pdfFile: 'united kingdom rules.pdf',
+    summary:
+      '2–4 players, 35 trains, 16 Technology Cards, Regional Concessions, and the 40-pt Southampton–New York route.',
+    bullets: [
+      'Start with 4 cards + 1 Locomotive (any 4 cards—or 3 with Booster—can substitute for 1 Locomotive).',
+      'Without Technology, you can only claim 1–2 space land routes in England (plus Southampton–New York). Buy Concessions (Wales, Scotland, Ireland/France), Mechanical Stoker (3-space), Superheated Boiler (4–6 space), Propellers (Ferries), Boiler Lagging, Steam Turbines, Double Heading, Right of Way, and Advanced Technologies at the start of your turn!',
+    ],
+  },
+  {
+    id: 'france',
+    title: 'France',
+    pdfFile: 'france rules.pdf',
+    summary:
+      '2–5 players, 40 trains, start with 8 Train cards, unbuilt Track Beds, and crossing routes.',
+    bullets: [
+      'Whenever you take the Draw Train Car Cards action, after drawing you MUST also build 1 Track Bed by placing a colored Track Piece on an unbuilt Track Bed.',
+      'Building a Track Bed permanently blocks any crossing Track Beds!',
+    ],
+  },
+  {
+    id: 'old-west',
+    title: 'Old West',
+    pdfFile: 'old west rules.pdf',
+    summary:
+      '2–6 players, 40 trains, 3 City Markers per player, contiguous network building, and Alvin the Alien in Roswell.',
+    bullets: [
+      'Each player places 1 Starting City Marker (never Roswell). Every route you claim MUST connect to your Starting City or existing network!',
+      'Spend a pair of same-color cards when claiming a route to place a City Marker on an endpoint. City Marker owners score the points of ANY route claimed into their controlled cities!',
+      'Claiming a route into Alvin’s city captures Alvin (+10 pts immediately, +10 pts at game end).',
+    ],
+  },
+  {
+    id: 'poland',
+    title: 'Poland (Polska)',
+    pdfFile: 'poland rules.pdf',
+    summary:
+      '2–4 players, 35 trains, and 7 Neighboring Country bonus card stacks.',
+    bullets: [
+      'Whenever you claim a route that connects a neighboring country into a network with at least one other country, take the top bonus card from EVERY country in that connected network!',
+    ],
+  },
+  {
+    id: 'italy',
+    title: 'Italy (Italia)',
+    pdfFile: 'italy rules.pdf',
+    summary:
+      '2–5 players, 45 trains, Ferry Cards (covering 2 Wave symbols), and the 17 Regions network bonus.',
+    bullets: [
+      '4th action: Draw 1 Ferry Card (max 2 in hand). Each Ferry Card covers up to 2 Wave symbols on Ferry routes.',
+      'Score up to 56 bonus points based on how many of Italy’s 17 Regions you connect in each network (Sardegna, Sicilia, and Puglia count as 2 Regions if all their cities are connected).',
+    ],
+  },
+  {
+    id: 'japan',
+    title: 'Japan (Nippon)',
+    pdfFile: 'japan rules.pdf',
+    summary:
+      '2–5 players, 20 trains per player, 16 shared Bullet Train miniatures, and Tokyo/Kyushu sub-networks.',
+    bullets: [
+      'Claiming a Bullet Train route places a shared white Bullet Train (usable by ALL players for Tickets!) and advances your Bullet Train Track marker by the route length.',
+      'At game end, players win or lose up to +25 / −20 points based on their Bullet Train Track ranking.',
+    ],
+  },
+  {
+    id: 'iberia',
+    title: 'Iberia',
+    pdfFile: 'iberia rules.pdf',
+    summary:
+      '2–5 players, 35 trains, Ticket Drafting (keep 4 of 6), and 54 Festival Cards.',
+    bullets: [
+      'Festival cards are placed on Festival Cities as cards are drawn. Claiming a route into a Festival City collects all Festival cards on that city (worth 1 / 3 / 6 / 10 / 15 / 22 pts per city set).',
+    ],
+  },
+  {
+    id: 'germany',
+    title: 'Germany (Deutschland)',
+    pdfFile: 'germany rules.pdf',
+    summary:
+      '2–5 players, 45 trains, Short & Long Ticket decks, and 60 Passenger Meeples.',
+    bullets: [
+      'Claiming a route lets you collect 1 Passenger Meeple from each endpoint city.',
+      'At game end, each of the 6 Passenger colors awards 20 points for 1st place and 10 points for 2nd place, plus the 15-point Globetrotter bonus.',
+    ],
+  },
+  {
+    id: 'northern-lights',
+    title: 'Northern Lights',
+    pdfFile: 'northern lights rules.pdf',
+    summary:
+      '2–5 players, 40 trains, pair-as-locomotive Ferries, +X draw bonus routes, and 4 random End-Game Bonus Cards.',
+    bullets: [
+      'On Ferry routes, each Locomotive symbol can be paid with a Locomotive OR a pair of same-color cards.',
+      'Claiming a route with a +1 or +2 icon immediately draws that many blind Train cards. 4 random Bonus Cards out of 11 are scored at game end.',
+    ],
+  },
+  {
+    id: 'rails-and-sails-world',
+    title: 'Rails & Sails (World & Great Lakes)',
+    pdfFile: 'rails and sails world rules.pdf / rails and sails great lakes rules.pdf',
+    summary:
+      '2–5 players, separate Train & Ship decks, Double-Ship cards, Harbors, Piece Exchanges, and Tour Tickets.',
+    bullets: [
+      'World starts with 20 Trains + 40 Ships (Harbors score +20/+30/+40); Great Lakes starts with 27 Trains + 23 Ships (Harbors score +10/+20/+30; −4 per unbuilt Harbor).',
+      'Build a Harbor in a connected port city by playing 2 Train cards + 2 Single-Ship cards of the same color (Wilds allowed). Exchange pieces for −1 pt per piece.',
     ],
   },
   {
     id: 'city-series',
-    title: 'City Series (New York, London, Paris)',
-    pdfFile: 'new york rules.pdf',
+    title: 'City Series (NY, London, Amsterdam, SF, Berlin, Paris)',
+    pdfFile: 'new york / london / amsterdam / san francisco / berlin / paris rules.pdf',
     summary:
-      'Fast 10–15 minute standalone games for 2–4 players (15–17 pieces per player, start with 2 cards & 2 tickets keep at least 1; draw 2 tickets keep at least 1).',
+      'All 6 standalone 10–15 minute City Series games for 2–4 players!',
     bullets: [
-      'New York (15 Taxis): Score +1 point at game end for each Tourist Attraction (★) connected to one or more of your claimed routes.',
-      'London (17 Buses): Score bonus points (+1 to +5) for each numbered District where you have connected all of that District’s Locations together.',
-      'Paris (15 Buses): Whenever you claim a Blue, White, or Red route using at least 1 non-wild card of that color, you may keep 1 card of that color face-up in front of you. Completing a French Flag (Blue + White + Red) immediately scores +4 points!',
+      'New York (15 Taxis): +1 pt per connected Tourist Attraction (★).',
+      'London (17 Buses): +1 to +5 pts per completed District (1–5).',
+      'Amsterdam (16 Carts): Claim cart-symbol routes for Merchandise Bonus cards (+8/+6/+4/+2 majority bonus).',
+      'San Francisco (20 Cable Cars): Collect up to 7 unique Tourist Tokens for 0 / 1 / 2 / 4 / 6 / 9 / 12 bonus points.',
+      'Berlin (11 Streetcars + 5 Subway Cars): Subway routes place 1 Subway Car regardless of length; game ends at ≤1 total pieces left.',
+      'Paris (15 Buses): Keep played Blue, White, and Red non-wild cards to complete French Flags (+4 pts each).',
     ],
   },
 ];
@@ -136,7 +233,7 @@ interface RulebookModalProps {
 
 export const RulebookModal: React.FC<RulebookModalProps> = ({ onClose, initialTopicId }) => {
   const [search, setSearch] = useState('');
-  const [activeId, setActiveId] = useState(initialTopicId ?? 'base');
+  const [activeId, setActiveId] = useState(initialTopicId ?? 'usa');
 
   const filtered = RULE_TOPICS.filter(
     (t) =>
@@ -153,7 +250,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ onClose, initialTo
         <div className="modal-header">
           <div>
             <h2>Ticket to Ride — Official Rulebook Reference</h2>
-            <p className="muted-sub">Exact rules transcribed from the official Days of Wonder rulebooks in docs/</p>
+            <p className="muted-sub">Exact rules transcribed from all 29 official Days of Wonder rulebooks in docs/</p>
           </div>
           <button className="btn btn-secondary" onClick={onClose}>
             Close
@@ -164,7 +261,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ onClose, initialTo
           <input
             type="text"
             className="input-field"
-            placeholder="Search rules (e.g., tunnel, ferry, station, mandala, locomotive, depot)..."
+            placeholder="Search rules (e.g., tunnel, ferry, station, mandala, terrain, toll, harbor, subway, bullet train)..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />

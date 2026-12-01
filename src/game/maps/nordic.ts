@@ -87,7 +87,7 @@ const NORDIC_ROUTES: RouteDef[] = [
   { id: 'hel-tal', from: 'helsinki', to: 'tallinn', length: 2, color: 'purple', ferryLocomotives: 1 },
   { id: 'hel-sto', from: 'helsinki', to: 'stockholm', length: 4, color: 'gray', ferryLocomotives: 2 },
   { id: 'tal-sto', from: 'tallinn', to: 'stockholm', length: 4, color: 'green', ferryLocomotives: 2 },
-  { id: 'moi-tro-1', from: 'mo_i_rana', to: 'trondheim', length: 5, color: 'red', isTunnel: true, doubleGroup: 'moi-trn', trackIndex: -1 },
+  { id: 'moi-tro-1', from: 'mo_i_rana', to: 'trondheim', length: 5, color: 'red', isTunnel: true, trackIndex: -1 },
   { id: 'moi-tro-2', from: 'mo_i_rana', to: 'trondheim', length: 6, color: 'green', ferryLocomotives: 2 },
   { id: 'trn-ost', from: 'trondheim', to: 'ostersund', length: 2, color: 'black', isTunnel: true },
   { id: 'trn-and', from: 'trondheim', to: 'andalsnes', length: 2, color: 'yellow', isTunnel: true },

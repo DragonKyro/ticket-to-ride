@@ -1,79 +1,47 @@
 import React, { useMemo, useState } from 'react';
-import type { CardColor, CityDef, MapRulesConfig, PlayerState, RouteDef, TicketDef } from '@/game/types';
+import type { CardColor, CityDef, GameState, PlayerState, RouteDef, TicketDef, TrainColor } from '@/game/types';
 import { getMapConfig } from '@/game/maps';
+import { NORTHERN_LIGHTS_BONUS_CARDS } from '@/game/maps/northernLights';
 import {
   ALL_CARD_COLORS,
-  getClaimPaymentColor,
+  drawableTicketCount,
   getClaimPaymentOptions,
   getStationPaymentOptions,
   handTotal,
   isRouteAvailableForPlayer,
   routeAllowsSubstitutes,
+  shipHandTotal,
 } from '@/game/engine';
-import { evaluateTicket, findOptimalStationAssignments } from '@/game/graph';
+import { evaluateTicket, findOptimalStationAssignments, getPlayerOwnedRoutes } from '@/game/graph';
 import { isOnline, useGameStore } from '@/store/gameStore';
 import { useNetworkStore } from '@/store/networkStore';
-import { BoardMap } from './BoardMap';
+import { BoardMap, type CitySelectMode } from './BoardMap';
+import { ClaimPanel } from './ClaimPanel';
 import { armCardFlight } from './fx';
-import { CARD_LABELS, FaceUpCard, HandCard, PlayerRow, RevealCard, TicketStub } from './GamePieces';
+import { GameOverModal, UkTechModal } from './GameModals';
+import {
+  CARD_LABELS,
+  FaceUpCard,
+  FaceUpShipCard,
+  HandCard,
+  PlayerRow,
+  RevealCard,
+  ShipHandCard,
+  TerrainCard,
+  TicketStub,
+} from './GamePieces';
 import { RulebookModal } from './RulebookModal';
-import { BrandMark, CardBack, Icon, PLAYER_COLOR_HEX } from './svgArt';
+import { BrandMark, CardBack, Icon, PLAYER_COLOR_HEX, ROUTE_COLOR_HEX, trainCardStyle, TrainCardArt } from './svgArt';
 
-/** Lets the player pick exactly which cards to pay with on routes that accept "any N cards" substitutes. */
-const SubstitutePaymentPicker: React.FC<{
-  map: MapRulesConfig;
-  route: RouteDef;
-  hand: Record<CardColor, number>;
-  onClaim: (cardsUsed: Partial<Record<CardColor, number>>) => void;
-}> = ({ map, route, hand, onClaim }) => {
-  const [cards, setCards] = useState<Partial<Record<CardColor, number>>>({});
-  const colors = ALL_CARD_COLORS.filter((c) => (hand[c] ?? 0) > 0);
-  const total = colors.reduce((sum, c) => sum + (cards[c] ?? 0), 0);
-  const valid = total > 0 && getClaimPaymentColor(map, route, cards) !== null;
-  const step = (c: CardColor, delta: number) =>
-    setCards((prev) => ({ ...prev, [c]: Math.max(0, Math.min(hand[c] ?? 0, (prev[c] ?? 0) + delta)) }));
-
-  return (
-    <div className="substitute-picker">
-      <span className="muted-sub">
-        {route.fourForOne
-          ? 'Any 4 cards can replace 1 card of your color. Pick your own cards:'
-          : 'Any 3 cards can replace 1 Locomotive. Pick your own cards:'}
-      </span>
-      <div className="substitute-row">
-        {colors.map((c) => (
-          <div key={c} className="substitute-stepper">
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => step(c, -1)}
-              disabled={!cards[c]}
-              aria-label={`One less ${CARD_LABELS[c]}`}
-            >
-              −
-            </button>
-            <span>
-              {CARD_LABELS[c]} {cards[c] ?? 0}/{hand[c]}
-            </span>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => step(c, 1)}
-              disabled={(cards[c] ?? 0) >= (hand[c] ?? 0)}
-              aria-label={`One more ${CARD_LABELS[c]}`}
-            >
-              +
-            </button>
-          </div>
-        ))}
-      </div>
-      <button className="btn btn-primary btn-sm" disabled={!valid} onClick={() => onClaim(cards)}>
-        Claim with {total} selected card{total === 1 ? '' : 's'}
-      </button>
-    </div>
-  );
-};
+type ScreenMode = 'none' | 'station' | 'depot' | 'harbor';
 
 export const GameScreen: React.FC = () => {
   const game = useGameStore((s) => s.game);
+  // All hooks live in GameView so they always run in the same order
+  return game ? <GameView game={game} /> : null;
+};
+
+const GameView: React.FC<{ game: GameState }> = ({ game }) => {
   const error = useGameStore((s) => s.error);
   const undoStack = useGameStore((s) => s.undoStack);
   const aiSpeed = useGameStore((s) => s.aiSpeed);
@@ -93,226 +61,219 @@ export const GameScreen: React.FC = () => {
   const uuidForPlayer = useNetworkStore((s) => s.uuidForPlayer);
 
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
-  const [citySelectMode, setCitySelectMode] = useState<'none' | 'station' | 'depot'>('none');
+  const [citySelectMode, setCitySelectMode] = useState<ScreenMode>('none');
   const [selectedStationCityId, setSelectedStationCityId] = useState<string | null>(null);
+  const [harborCityId, setHarborCityId] = useState<string | null>(null);
+  const [franceTrackColor, setFranceTrackColor] = useState<TrainColor>('blue');
+  const [showUkTechModal, setShowUkTechModal] = useState(false);
   const [hoveredTicket, setHoveredTicket] = useState<TicketDef | null>(null);
   const [keptTicketIds, setKeptTicketIds] = useState<string[]>([]);
+  const [sharedTicketId, setSharedTicketId] = useState<string>('');
+  const [pieceTrains, setPieceTrains] = useState<number | null>(null);
+  const [refillFrom, setRefillFrom] = useState<'train' | 'ship'>('train');
+  const [toTeamRack, setToTeamRack] = useState(false);
+  const [germanyShort, setGermanyShort] = useState(2);
+  const [exchangeCount, setExchangeCount] = useState(1);
+  const [touristSymbol, setTouristSymbol] = useState<string>('');
+  const [shareIds, setShareIds] = useState<string[] | null>(null);
   const [showRules, setShowRules] = useState(false);
   const [inspectBoardAfterGame, setInspectBoardAfterGame] = useState(false);
   const [chatText, setChatText] = useState('');
 
-  if (!game) return null;
-
   const map = getMapConfig(game.mapId);
   const variant = map.variants.find((v) => v.id === game.variantId) ?? map.variants[0]!;
-  const cityById = new Map(map.cities.map((c) => [c.id, c]));
+  const cityById = useMemo(() => new Map(map.cities.map((c) => [c.id, c])), [map]);
+  const cityName = (id: string) => cityById.get(id)?.name ?? id;
 
-  // Determine which player's perspective to show in the bottom panel
   const activePlayer = game.players[game.currentPlayerIndex]!;
-  const myOnlineSeat = online
-    ? game.players.find((p) => uuidForPlayer(p.id) === myUuid)
-    : undefined;
+  const myOnlineSeat = online ? game.players.find((p) => uuidForPlayer(p.id) === myUuid) : undefined;
 
   /** Whether this screen may act for `p`: never for bots, and online only for your own seat. */
-  const controls = (p: PlayerState) => (online ? p.id === myOnlineSeat?.id : !p.isAI);
+  const controls = (p: PlayerState | undefined) => Boolean(p && (online ? p.id === myOnlineSeat?.id : !p.isAI));
   const canControl = controls(activePlayer);
 
-  // Hot-seat setup walks through each human still choosing tickets; online you only see your own seat
-  const setupTicketPlayer =
-    game.phase === 'setup-tickets' && !online
-      ? game.players.find((p) => !p.isAI && p.pendingTickets)
-      : undefined;
+  // Hot-seat setup walks through each human with something to decide; online you only see your own seat
+  const firstHuman = (pred: (p: PlayerState, i: number) => boolean) =>
+    online ? (myOnlineSeat && pred(myOnlineSeat, game.players.indexOf(myOnlineSeat)) ? myOnlineSeat : undefined) : game.players.find((p, i) => !p.isAI && pred(p, i));
+  const simultaneousPhase = game.phase === 'setup-tickets' || game.phase === 'iberia-draft-keep';
+  const ticketChooser = simultaneousPhase ? firstHuman((p) => Boolean(p.pendingTickets)) : undefined;
+  const mixChooser = game.phase === 'setup-tickets' ? firstHuman((p) => Boolean(p.germanyMixPending)) : undefined;
+  const draft = game.phase === 'iberia-draft' ? game.iberiaDraft : null;
+  const drafter = draft ? firstHuman((_, i) => !draft.picked[i]) : undefined;
 
   const viewingPlayer =
     myOnlineSeat ??
-    setupTicketPlayer ??
+    ticketChooser ??
+    mixChooser ??
+    drafter ??
     (!activePlayer.isAI ? activePlayer : game.players.find((p) => !p.isAI) ?? activePlayer);
-
   const pendingOffer = controls(viewingPlayer) ? viewingPlayer.pendingTickets : null;
+  const viewingTeam = viewingPlayer.teamId !== undefined ? game.teams.find((t) => t.id === viewingPlayer.teamId) : undefined;
 
-  // Synchronize default checked state when a new ticket offer appears
+  const offerKey = pendingOffer ? [...(pendingOffer.longTickets ?? []), ...pendingOffer.tickets].map((t) => t.id).join(',') : '';
   React.useEffect(() => {
     if (pendingOffer) {
-      const allIds = [
+      const ids = [
         ...(pendingOffer.longTickets?.slice(0, 1).map((t) => t.id) ?? []),
         ...pendingOffer.tickets.map((t) => t.id),
       ];
-      setKeptTicketIds(allIds);
+      setKeptTicketIds(pendingOffer.maxKeep !== undefined ? ids.slice(0, pendingOffer.maxKeep) : ids);
+      setSharedTicketId('');
     } else {
       setKeptTicketIds([]);
     }
-  }, [viewingPlayer.id, pendingOffer]);
+    // re-sync only when a different offer appears
+  }, [viewingPlayer.id, offerKey]);
 
-  // Effective routes of viewingPlayer for live ticket completion badges
   const viewingEffectiveRoutes = useMemo(() => {
-    const res = findOptimalStationAssignments(
-      map,
-      game.claimedRoutes,
-      viewingPlayer.id,
-      viewingPlayer.stationsBuilt,
-      viewingPlayer.tickets,
-    );
-    return res.effectiveRoutes;
-  }, [map, game.claimedRoutes, viewingPlayer]);
+    const shared = getPlayerOwnedRoutes(map, game, viewingPlayer.id, true);
+    return findOptimalStationAssignments(map, game.claimedRoutes, viewingPlayer.id, viewingPlayer.stationsBuilt, viewingPlayer.tickets, shared)
+      .effectiveRoutes;
+  }, [map, game, viewingPlayer]);
 
-  // Highlighted cities on the board
   const highlightedCities = useMemo(() => {
     const set = new Set<string>();
     if (hoveredTicket) {
       set.add(hoveredTicket.from);
-      if (hoveredTicket.countryPoints) {
-        for (const cp of hoveredTicket.countryPoints) set.add(cp.countryId);
-      } else {
-        set.add(hoveredTicket.to);
-      }
+      if (hoveredTicket.countryPoints) for (const cp of hoveredTicket.countryPoints) set.add(cp.countryId);
+      else if (hoveredTicket.tourStops) for (const st of hoveredTicket.tourStops) set.add(st);
+      else set.add(hoveredTicket.to);
     }
-    if (selectedRouteId) {
-      const r = map.routes.find((x) => x.id === selectedRouteId);
-      if (r) {
-        set.add(r.from);
-        set.add(r.to);
-      }
+    const r = selectedRouteId ? map.routes.find((x) => x.id === selectedRouteId) : undefined;
+    if (r) {
+      set.add(r.from);
+      set.add(r.to);
     }
     return set;
   }, [hoveredTicket, selectedRouteId, map.routes]);
 
-  // Highlighted routes on the board (longest path at game over)
   const highlightedRoutes = useMemo(() => {
     const set = new Set<string>();
     if (selectedRouteId) set.add(selectedRouteId);
     if (game.phase === 'game-over' && game.finalScores) {
-      for (const b of game.finalScores) {
-        if (b.longestPathBonus > 0) {
-          for (const rId of b.longestPathRouteIds) set.add(rId);
-        }
-      }
+      for (const b of game.finalScores) if (b.longestPathBonus > 0) for (const rId of b.longestPathRouteIds) set.add(rId);
     }
     return set;
   }, [selectedRouteId, game.phase, game.finalScores]);
 
-  const selectedRoute = selectedRouteId
-    ? map.routes.find((r) => r.id === selectedRouteId) ?? null
-    : null;
-  const routePaymentOptions = selectedRoute
-    ? getClaimPaymentOptions(game, activePlayer.id, selectedRoute.id)
-    : [];
-
+  const selectedRoute = selectedRouteId ? (map.routes.find((r) => r.id === selectedRouteId) ?? null) : null;
+  const routePaymentOptions = selectedRoute ? getClaimPaymentOptions(game, activePlayer.id, selectedRoute.id) : [];
   const stationPaymentOptions =
-    selectedStationCityId && map.stationsPerPlayer > 0
-      ? getStationPaymentOptions(game, activePlayer.id)
-      : [];
+    selectedStationCityId && map.stationsPerPlayer > 0 ? getStationPaymentOptions(game, activePlayer.id) : [];
+
+  // Setup steps taken in turn order (Old West cities, SF stacks, Depots)
+  const setupActor =
+    game.phase === 'setup-old-west-city' || game.phase === 'setup-depots' || game.phase === 'setup-tourist-stacks'
+      ? game.players[game.setupDepotPlayerIndex ?? 0]
+      : undefined;
+  const placingMine = controls(setupActor);
+
+  const playing = game.phase === 'playing';
+  const midDraw = game.drawsTakenThisTurn > 0 || Boolean(game.warehouseCardPlacedThisTurn);
+  const ukPending = Boolean(activePlayer.ukSecondClaimPending) || activePlayer.technologies.includes('right_of_way');
+  const waterTendersOpen =
+    activePlayer.technologies.includes('water_tenders') && game.drawsTakenThisTurn === 2 && !game.faceUpDrawnThisTurn;
+  const canStartAction = canControl && playing && !midDraw && !activePlayer.pendingTickets && !ukPending;
+  const ticketsBlocked = Boolean(variant.iberiaFestivalRules && game.iberiaDraftsCompleted < 2);
+  const needsWarehousePlacementFirst =
+    game.warehousesAndDepots &&
+    playing &&
+    game.drawsTakenThisTurn === 0 &&
+    !game.warehouseCardPlacedThisTurn &&
+    game.trainDeck.length + game.trainDiscard.length > 0;
+  const canDraw = canControl && playing && !activePlayer.pendingTickets && !ukPending && !needsWarehousePlacementFirst;
+
+  const boardMode: CitySelectMode =
+    game.phase === 'setup-old-west-city'
+      ? placingMine
+        ? 'old-west-start'
+        : 'none'
+      : game.phase === 'setup-depots'
+        ? placingMine
+          ? 'depot'
+          : 'none'
+        : game.phase === 'setup-tourist-stacks'
+          ? placingMine && touristSymbol
+            ? 'tourist-stack'
+            : 'none'
+          : canControl
+            ? citySelectMode
+            : 'none';
 
   const handleSelectRoute = (route: RouteDef) => {
-    if (game.phase !== 'playing' || !canControl) return;
+    if (game.phase === 'france-Place-track') {
+      if (canControl) dispatch({ type: 'buildTrackBed', playerId: activePlayer.id, routeId: route.id, color: franceTrackColor });
+      return;
+    }
+    if (!playing || !canControl) return;
     const avail = isRouteAvailableForPlayer(game, activePlayer.id, route);
     if (!avail.ok) {
       useGameStore.setState({ error: avail.reason ?? 'Route cannot be claimed.' });
       return;
     }
     const opts = getClaimPaymentOptions(game, activePlayer.id, route.id);
-    if (opts.length === 0) {
-      useGameStore.setState({
-        error: `You don't have the required cards to claim ${cityById.get(route.from)?.name} – ${cityById.get(route.to)?.name}.`,
-      });
+    if (opts.length === 0 && !routeAllowsSubstitutes(map, route)) {
+      useGameStore.setState({ error: `You don't have the cards to claim ${cityName(route.from)} – ${cityName(route.to)}.` });
       return;
     }
-    // Auto-claim when there's only one way to pay, unless the player gets to choose substitute cards
-    if (opts.length === 1 && !game.warehousesAndDepots && !routeAllowsSubstitutes(map, route)) {
-      dispatch({
-        type: 'claimRoute',
-        playerId: activePlayer.id,
-        routeId: route.id,
-        cardsUsed: opts[0]!.cardsUsed,
-      });
-      setSelectedRouteId(null);
-    } else {
-      setSelectedRouteId(route.id);
-    }
-  };
-
-  const claimSelectedRoute = (route: RouteDef, cardsUsed: Partial<Record<CardColor, number>>) => {
-    const depotCities =
-      game.warehousesAndDepots && activePlayer.depotsRemaining > 0
-        ? [route.from, route.to].filter((cid) => Boolean(game.cityDepots[cid]))
-        : undefined;
-    dispatch({
-      type: 'claimRoute',
-      playerId: activePlayer.id,
-      routeId: route.id,
-      cardsUsed,
-      claimDepotCityIds: depotCities,
-    });
-    setSelectedRouteId(null);
+    setSelectedRouteId(route.id);
   };
 
   const handleSelectCity = (city: CityDef) => {
-    // Starting Depots are placed by clicking the board during setup, without pressing "Place Depot"
+    if (game.phase === 'setup-old-west-city') {
+      if (placingMine) dispatch({ type: 'placeStartingCity', playerId: setupActor!.id, cityId: city.id });
+      return;
+    }
     if (game.phase === 'setup-depots') {
-      const setupPlayer = game.players[game.setupDepotPlayerIndex ?? 0]!;
-      const isMine = online ? setupPlayer.id === myOnlineSeat?.id : !setupPlayer.isAI;
-      if (isMine) dispatch({ type: 'placeDepot', playerId: setupPlayer.id, cityId: city.id });
+      if (placingMine) dispatch({ type: 'placeDepot', playerId: setupActor!.id, cityId: city.id });
+      return;
+    }
+    if (game.phase === 'setup-tourist-stacks') {
+      if (placingMine && touristSymbol) {
+        dispatch({ type: 'placeTouristStack', playerId: setupActor!.id, cityId: city.id, symbol: touristSymbol });
+        setTouristSymbol('');
+      }
       return;
     }
     if (!canControl) return;
     if (citySelectMode === 'depot') {
       dispatch({ type: 'placeDepot', playerId: activePlayer.id, cityId: city.id });
-      setCitySelectMode('none');
-      return;
-    }
-    if (citySelectMode === 'station') {
+    } else if (citySelectMode === 'harbor') {
+      setHarborCityId(city.id);
+    } else if (citySelectMode === 'station') {
       const opts = getStationPaymentOptions(game, activePlayer.id);
-      if (opts.length === 0) {
-        useGameStore.setState({ error: 'Not enough matching cards to build a Station.' });
-        setCitySelectMode('none');
-        return;
-      }
       if (opts.length === 1) {
-        dispatch({
-          type: 'buildStation',
-          playerId: activePlayer.id,
-          cityId: city.id,
-          cardsUsed: opts[0]!.cardsUsed,
-        });
-        setCitySelectMode('none');
-      } else {
+        dispatch({ type: 'buildStation', playerId: activePlayer.id, cityId: city.id, cardsUsed: opts[0]!.cardsUsed });
+      } else if (opts.length > 1) {
         setSelectedStationCityId(city.id);
-        setCitySelectMode('none');
+      } else {
+        useGameStore.setState({ error: 'Not enough matching cards to build a Station.' });
       }
     }
-  };
-
-  const toggleTicketSelection = (id: string) => {
-    setKeptTicketIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setCitySelectMode('none');
   };
 
   const formatTicketName = (t: TicketDef) => {
-    const fromName = cityById.get(t.from)?.name ?? t.from;
+    if (t.tourStops && t.tourStops.length > 0) return `Tour: ${t.tourStops.map(cityName).join(' → ')}`;
     if (t.countryPoints && t.countryPoints.length > 0) {
-      const countries = t.countryPoints
-        .map((cp) => `${cityById.get(cp.countryId)?.name ?? cp.countryId} (${cp.points})`)
-        .join(' / ');
-      return `${fromName} → ${countries}`;
+      return `${cityName(t.from)} → ${t.countryPoints.map((cp) => `${cityName(cp.countryId)} (${cp.points})`).join(' / ')}`;
     }
-    const toName = cityById.get(t.to)?.name ?? t.to;
-    return `${fromName} → ${toName}`;
+    return `${cityName(t.from)} → ${cityName(t.to)}`;
   };
 
-  const setupDepotPlayer =
-    game.phase === 'setup-depots' ? game.players[game.setupDepotPlayerIndex ?? 0] : undefined;
-  const placingMyDepot = setupDepotPlayer ? controls(setupDepotPlayer) : false;
+  const effectiveHand = (p: PlayerState) => {
+    const team = p.teamId !== undefined ? game.teams.find((t) => t.id === p.teamId) : undefined;
+    const h = { ...p.hand };
+    if (team) for (const c of ALL_CARD_COLORS) h[c] = (h[c] ?? 0) + (team.sharedHand[c] ?? 0);
+    return h;
+  };
 
-  const needsWarehousePlacementFirst =
-    game.warehousesAndDepots &&
-    game.phase === 'playing' &&
-    game.drawsTakenThisTurn === 0 &&
-    !game.warehouseCardPlacedThisTurn &&
-    game.trainDeck.length + game.trainDiscard.length > 0;
+  const rsTotalPieces = map.trainsPerPlayer + (map.shipsPerPlayer ?? 0);
+  const rsMinTrains = rsTotalPieces - (map.maxShipsInBox ?? rsTotalPieces);
+  const rsMaxTrains = map.maxTrainsInBox ?? rsTotalPieces;
 
   return (
     <div className="game-layout">
-      {/* Top Header Bar */}
       <header className="game-topbar">
         <div className="topbar-left">
           <span className="brand-pill">
@@ -334,37 +295,23 @@ export const GameScreen: React.FC = () => {
           )}
           <span
             key={activePlayer.id}
-            className={`turn-indicator ${!activePlayer.isAI && viewingPlayer.id === activePlayer.id ? 'your-turn' : ''}`}
-            style={{
-              borderColor: PLAYER_COLOR_HEX[activePlayer.color].main,
-            }}
+            className={`turn-indicator ${canControl && viewingPlayer.id === activePlayer.id ? 'your-turn' : ''}`}
+            style={{ borderColor: PLAYER_COLOR_HEX[activePlayer.color].main }}
           >
-            <span
-              className="color-dot"
-              style={{ background: PLAYER_COLOR_HEX[activePlayer.color].main }}
-            />
+            <span className="color-dot" style={{ background: PLAYER_COLOR_HEX[activePlayer.color].main }} />
             Turn {game.turnNumber}: <strong>{activePlayer.name}</strong>
-            {game.drawsTakenThisTurn === 1 ? ' (Draw 1 more card)' : ''}
+            {game.drawsTakenThisTurn > 0 ? ' (drawing…)' : ''}
           </span>
         </div>
 
         <div className="topbar-right">
           {!online && (
-            <button
-              className="btn btn-sm btn-secondary"
-              disabled={undoStack.length === 0}
-              onClick={undo}
-              title="Undo last move"
-            >
+            <button className="btn btn-sm btn-secondary" disabled={undoStack.length === 0} onClick={undo} title="Undo last move">
               <Icon name="undo" size={14} /> Undo
             </button>
           )}
-          <button
-            className="btn btn-sm btn-secondary"
-            onClick={() => setAiSpeed(aiSpeed === 'normal' ? 'fast' : 'normal')}
-          >
-            <Icon name={aiSpeed === 'fast' ? 'bolt' : 'bot'} size={14} /> AI:{' '}
-            {aiSpeed === 'fast' ? 'Fast' : 'Normal'}
+          <button className="btn btn-sm btn-secondary" onClick={() => setAiSpeed(aiSpeed === 'normal' ? 'fast' : 'normal')}>
+            <Icon name={aiSpeed === 'fast' ? 'bolt' : 'bot'} size={14} /> AI: {aiSpeed === 'fast' ? 'Fast' : 'Normal'}
           </button>
           <button className="btn btn-sm btn-secondary" onClick={() => setShowRules(true)}>
             <Icon name="book" size={14} /> Rules
@@ -392,21 +339,74 @@ export const GameScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Main Content Area */}
       <div className="game-main">
         <div className="board-column">
-          {/* Contextual Action Prompts above Board */}
+          {/* Germany setup: announce the Short/Long mix */}
+          {mixChooser && (
+            <div className="action-banner">
+              <strong>
+                <Icon name="ticket" size={16} className="banner-icon" /> {mixChooser.name}: how many of your{' '}
+                {variant.initialTicketsDeal} starting tickets come from the Short deck? (the rest are Long)
+              </strong>
+              <div className="banner-actions">
+                {Array.from({ length: variant.initialTicketsDeal + 1 }, (_, n) => (
+                  <button
+                    key={n}
+                    className="btn btn-sm btn-primary"
+                    onClick={() => dispatch({ type: 'chooseTicketMix', playerId: mixChooser.id, shortCount: n })}
+                  >
+                    {n} Short + {variant.initialTicketsDeal - n} Long
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Iberia: ticket draft */}
+          {draft && (
+            <div className="action-banner ticket-offer-banner">
+              {drafter ? (
+                <>
+                  <div className="banner-header">
+                    <strong>
+                      <Icon name="ticket" size={16} className="banner-icon" /> {drafter.name}: pick 1 ticket, then pass the rest to the{' '}
+                      {draft.direction === 1 ? 'left' : 'right'} ({draft.drafted[game.players.indexOf(drafter)]!.length}/6 drafted)
+                    </strong>
+                    <span className="muted-sub">Hover a ticket to see its cities.</span>
+                  </div>
+                  <div className="ticket-offer-list">
+                    {draft.packets[game.players.indexOf(drafter)]!.map((t, i) => (
+                      <button
+                        key={t.id}
+                        className="ticket-choice-card deal-in"
+                        style={{ animationDelay: `${i * 60}ms` }}
+                        onMouseEnter={() => setHoveredTicket(t)}
+                        onMouseLeave={() => setHoveredTicket(null)}
+                        onClick={() => dispatch({ type: 'draftPick', playerId: drafter.id, ticketId: t.id })}
+                      >
+                        <span className="ticket-route-text">{formatTicketName(t)}</span>
+                        <span className="ticket-pts-badge">{t.points} pts</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <strong>
+                  <Icon name="ticket" size={16} className="banner-icon" /> Ticket draft: waiting for the other players to pick…
+                </strong>
+              )}
+            </div>
+          )}
+
+          {/* Destination ticket offer */}
           {pendingOffer && (
             <div className="action-banner ticket-offer-banner">
               <div className="banner-header">
                 <strong>
-                  <Icon name="ticket" size={16} className="banner-icon" /> {viewingPlayer.name}: Choose
-                  Destination Tickets to Keep (minimum{' '}
-                  {pendingOffer.minKeep}
-                  {pendingOffer.maxLongKeep !== undefined
-                    ? `, max ${pendingOffer.maxLongKeep} Long Route`
-                    : ''}
-                  )
+                  <Icon name="ticket" size={16} className="banner-icon" /> {viewingPlayer.name}:{' '}
+                  {pendingOffer.maxKeep !== undefined
+                    ? `keep exactly ${pendingOffer.maxKeep} Destination Tickets`
+                    : `choose Destination Tickets to keep (minimum ${pendingOffer.minKeep}${pendingOffer.maxLongKeep !== undefined ? `, max ${pendingOffer.maxLongKeep} Long Route` : ''})`}
                 </strong>
                 <span className="muted-sub">Hover any ticket to highlight its cities on the map!</span>
               </div>
@@ -424,39 +424,116 @@ export const GameScreen: React.FC = () => {
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={() => toggleTicketSelection(t.id)}
+                        onChange={() =>
+                          setKeptTicketIds((prev) => (prev.includes(t.id) ? prev.filter((x) => x !== t.id) : [...prev, t.id]))
+                        }
                       />
                       <span className="ticket-route-text">{formatTicketName(t)}</span>
                       <span className="ticket-pts-badge">
                         {t.isLong ? 'LONG · ' : ''}
-                        {t.points} pts
+                        {t.tourExactPoints ? `${t.points}/${t.tourExactPoints}` : t.points} pts
                       </span>
                     </label>
                   );
                 })}
               </div>
+              {variant.teamAsiaRules && keptTicketIds.length > 0 && (
+                <div className="claim-choice">
+                  <span className="claim-choice-label">Put on the team ticket rack:</span>
+                  <div className="claim-choice-chips">
+                    {keptTicketIds.map((id) => {
+                      const t = [...(pendingOffer.longTickets ?? []), ...pendingOffer.tickets].find((x) => x.id === id);
+                      if (!t) return null;
+                      const active = (sharedTicketId || keptTicketIds[0]) === id;
+                      return (
+                        <button key={id} className={`choice-chip ${active ? 'active' : ''}`} onClick={() => setSharedTicketId(id)}>
+                          {formatTicketName(t)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {variant.railsAndSailsRules && pendingOffer.isInitial && (
+                <label className="piece-split">
+                  <span>
+                    <Icon name="train" size={14} /> {pieceTrains ?? map.trainsPerPlayer} trains ·{' '}
+                    <Icon name="ship" size={14} /> {rsTotalPieces - (pieceTrains ?? map.trainsPerPlayer)} ships
+                  </span>
+                  <input
+                    type="range"
+                    min={rsMinTrains}
+                    max={rsMaxTrains}
+                    value={pieceTrains ?? map.trainsPerPlayer}
+                    onChange={(e) => setPieceTrains(Number(e.target.value))}
+                  />
+                </label>
+              )}
               <button
                 className="btn btn-primary"
-                disabled={keptTicketIds.length < pendingOffer.minKeep}
-                onClick={() => {
+                disabled={
+                  keptTicketIds.length < pendingOffer.minKeep ||
+                  (pendingOffer.maxKeep !== undefined && keptTicketIds.length !== pendingOffer.maxKeep)
+                }
+                onClick={() =>
                   dispatch({
                     type: 'keepTickets',
                     playerId: viewingPlayer.id,
                     keptTicketIds,
-                  });
-                }}
+                    sharedTicketId: variant.teamAsiaRules ? sharedTicketId || keptTicketIds[0] : undefined,
+                    pieceSplit:
+                      variant.railsAndSailsRules && pendingOffer.isInitial && pieceTrains !== null
+                        ? { trains: pieceTrains }
+                        : undefined,
+                  })
+                }
               >
                 Keep {keptTicketIds.length} Ticket{keptTicketIds.length === 1 ? '' : 's'}
               </button>
             </div>
           )}
 
-          {game.phase === 'setup-tickets' && !pendingOffer && (
+          {simultaneousPhase && !pendingOffer && !mixChooser && (
             <div className="action-banner">
               <strong>
-                <Icon name="ticket" size={16} className="banner-icon" /> Waiting for the other players
-                to choose their Destination Tickets…
+                <Icon name="ticket" size={16} className="banner-icon" /> Waiting for the other players to choose their Destination
+                Tickets…
               </strong>
+            </div>
+          )}
+
+          {game.phase === 'setup-old-west-city' && (
+            <div className="action-banner">
+              <strong>
+                <Icon name="flag" size={16} className="banner-icon" />{' '}
+                {placingMine
+                  ? `${setupActor?.name}: click any city (except Roswell) for your Starting City Marker.`
+                  : `Waiting for ${setupActor?.name} to choose a Starting City…`}
+              </strong>
+            </div>
+          )}
+
+          {game.phase === 'setup-tourist-stacks' && (
+            <div className="action-banner">
+              <strong>
+                <Icon name="medal" size={16} className="banner-icon" />{' '}
+                {placingMine
+                  ? `${setupActor?.name}: choose a Tourist token stack, then click a location without a stack.`
+                  : `Waiting for ${setupActor?.name} to place a Tourist token stack…`}
+              </strong>
+              {placingMine && (
+                <div className="banner-actions">
+                  {(game.sfPendingStacks ?? []).map((sym) => (
+                    <button
+                      key={sym}
+                      className={`btn btn-sm ${touristSymbol === sym ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => setTouristSymbol(sym)}
+                    >
+                      <Icon name="medal" size={13} /> {sym.replace(/_/g, ' ')}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -464,19 +541,66 @@ export const GameScreen: React.FC = () => {
             <div className="action-banner">
               <strong>
                 <Icon name="depot" size={16} className="banner-icon" />{' '}
-                {placingMyDepot
-                  ? `${setupDepotPlayer?.name}: Click any empty city on the map to place your starting Train Depot!`
-                  : `Waiting for ${setupDepotPlayer?.name} to place their starting Train Depot…`}
+                {placingMine
+                  ? `${setupActor?.name}: click any empty city to place your starting Train Depot.`
+                  : `Waiting for ${setupActor?.name} to place their starting Train Depot…`}
               </strong>
+            </div>
+          )}
+
+          {game.phase === 'france-Place-track' && (
+            <div className="action-banner">
+              <strong>
+                <Icon name="route" size={16} className="banner-icon" />{' '}
+                {canControl
+                  ? 'Build a Track Piece: choose its color, then click a dashed Track Bed on the map.'
+                  : `Waiting for ${activePlayer.name} to build a Track Piece…`}
+              </strong>
+              {canControl && (
+                <div className="banner-actions track-colors">
+                  {map.deckColors.map((col) => (
+                    <button
+                      key={col}
+                      className={`tcard tcard-mini track-color ${franceTrackColor === col ? 'selected' : ''}`}
+                      style={trainCardStyle(col)}
+                      onClick={() => setFranceTrackColor(col)}
+                    >
+                      <TrainCardArt color={col} iconSize={13} />
+                      <span className="mini-label">{CARD_LABELS[col]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* UK one-shot Technologies and Water Tenders */}
+          {canControl && playing && (ukPending || waterTendersOpen) && (
+            <div className="action-banner">
+              <strong>
+                <Icon name="gear" size={16} className="banner-icon" />{' '}
+                {activePlayer.ukSecondClaimPending
+                  ? 'Thermocompressor: claim a second route this turn, or end your turn.'
+                  : ukPending
+                    ? 'Right of Way: claim a route another player already owns, or end your turn.'
+                    : 'Water Tenders: draw a 3rd blind card, or end your turn.'}
+              </strong>
+              <button className="btn btn-sm btn-secondary" onClick={() => dispatch({ type: 'endTurn', playerId: activePlayer.id })}>
+                <Icon name="stop" size={13} /> End Turn
+              </button>
             </div>
           )}
 
           {citySelectMode !== 'none' && canControl && (
             <div className="action-banner">
               <strong>
-                <Icon name={citySelectMode === 'station' ? 'station' : 'depot'} size={16} className="banner-icon" />{' '}
-                Click an unoccupied city on the board to place your{' '}
-                {citySelectMode === 'station' ? 'Train Station' : 'Train Depot'}.
+                <Icon
+                  name={citySelectMode === 'station' ? 'station' : citySelectMode === 'harbor' ? 'ferry' : 'depot'}
+                  size={16}
+                  className="banner-icon"
+                />{' '}
+                Click {citySelectMode === 'harbor' ? 'a port city you have a route into' : 'an unoccupied city'} for your{' '}
+                {citySelectMode === 'station' ? 'Train Station' : citySelectMode === 'harbor' ? 'Harbor' : 'Train Depot'}.
               </strong>
               <button className="btn btn-sm btn-secondary" onClick={() => setCitySelectMode('none')}>
                 Cancel
@@ -484,18 +608,52 @@ export const GameScreen: React.FC = () => {
             </div>
           )}
 
+          {/* Rails & Sails: Harbor payment */}
+          {harborCityId && canControl && (
+            <div className="action-banner">
+              <strong>
+                <Icon name="ferry" size={16} className="banner-icon" /> Build a Harbor in {cityName(harborCityId)}: 2 Train cards with
+                the harbor symbol + 2 Single-Ship cards of one color (Wilds replace any)
+              </strong>
+              <div className="banner-actions">
+                {map.deckColors.flatMap((col) => {
+                  const trains = Math.min(activePlayer.hand[col] ?? 0, activePlayer.harborTrainCards?.[col] ?? 0);
+                  const ships = activePlayer.shipHand[col]?.single ?? 0;
+                  const wilds = activePlayer.hand.locomotive ?? 0;
+                  return [0, 1, 2, 3, 4]
+                    .filter((w) => w <= wilds && 2 - Math.min(2, w) <= trains && 2 - Math.max(0, Math.min(2, w - 2)) <= ships)
+                    .map((w) => (
+                      <button
+                        key={`${col}-${w}`}
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                          dispatch({ type: 'buildHarbor', playerId: activePlayer.id, cityId: harborCityId, color: col, wildsUsed: w });
+                          setHarborCityId(null);
+                        }}
+                      >
+                        <span className="choice-swatch" style={{ background: ROUTE_COLOR_HEX[col].fill }} />
+                        {CARD_LABELS[col]}
+                        {w > 0 ? ` + ${w} Wild` : ''}
+                      </button>
+                    ));
+                })}
+                <button className="btn btn-sm btn-secondary" onClick={() => setHarborCityId(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {game.phase === 'tunnel-resolve' && game.pendingTunnel && (
             <div className="action-banner tunnel-banner">
               <div>
                 <strong className="tunnel-title">
-                  <Icon name="tunnel" size={16} className="banner-icon" /> Tunnel Claim (
+                  <Icon name="tunnel" size={16} className="banner-icon" /> Tunnel{' '}
                   {(() => {
                     const tr = map.routes.find((r) => r.id === game.pendingTunnel!.routeId);
-                    return tr
-                      ? `${cityById.get(tr.from)?.name ?? tr.from} – ${cityById.get(tr.to)?.name ?? tr.to}`
-                      : game.pendingTunnel.routeId;
+                    return tr ? `${cityName(tr.from)} – ${cityName(tr.to)}` : game.pendingTunnel.routeId;
                   })()}
-                  ): Revealed {game.pendingTunnel.revealedCards.length} cards:
+                  : revealed
                   <span className="reveal-row">
                     {game.pendingTunnel.revealedCards.map((c, i) => (
                       <RevealCard key={i} color={c} index={i} />
@@ -503,11 +661,9 @@ export const GameScreen: React.FC = () => {
                   </span>
                 </strong>
                 <p>
-                  You must play <strong>{game.pendingTunnel.extraCountRequired}</strong> extra{' '}
-                  {game.pendingTunnel.playedColor === 'locomotive'
-                    ? 'Locomotive'
-                    : `${CARD_LABELS[game.pendingTunnel.playedColor]} or Locomotive`}{' '}
-                  card(s) to claim this tunnel, or abandon and keep your cards.
+                  {canControl ? 'You' : activePlayer.name} must play <strong>{game.pendingTunnel.extraCountRequired}</strong> extra{' '}
+                  {game.pendingTunnel.playedColor === 'locomotive' ? 'Locomotive' : `${CARD_LABELS[game.pendingTunnel.playedColor]} or Locomotive`}{' '}
+                  card(s), or give up and keep the cards.
                 </p>
               </div>
               {canControl ? (
@@ -515,57 +671,34 @@ export const GameScreen: React.FC = () => {
                   {(() => {
                     const pt = game.pendingTunnel!;
                     const req = pt.extraCountRequired;
-                    const p = activePlayer;
-                    const initColor =
-                      pt.playedColor === 'locomotive' ? 0 : (pt.initialCards[pt.playedColor] ?? 0);
-                    const initLoco = pt.initialCards.locomotive ?? 0;
+                    const hand = effectiveHand(activePlayer);
                     const remColor =
-                      pt.playedColor === 'locomotive'
-                        ? 0
-                        : Math.max(0, (p.hand[pt.playedColor] ?? 0) - initColor);
-                    const remLoco = Math.max(0, (p.hand.locomotive ?? 0) - initLoco);
-
+                      pt.playedColor === 'locomotive' ? 0 : Math.max(0, (hand[pt.playedColor] ?? 0) - (pt.initialCards[pt.playedColor] ?? 0));
+                    const remLoco = Math.max(0, (hand.locomotive ?? 0) - (pt.initialCards.locomotive ?? 0));
                     const combos: { label: string; extra: Partial<Record<CardColor, number>> }[] = [];
                     for (let cUsed = Math.min(remColor, req); cUsed >= 0; cUsed--) {
                       const lUsed = req - cUsed;
-                      if (lUsed <= remLoco) {
-                        const extra: Partial<Record<CardColor, number>> = {};
-                        if (cUsed > 0 && pt.playedColor !== 'locomotive') extra[pt.playedColor] = cUsed;
-                        if (lUsed > 0) extra.locomotive = lUsed;
-                        combos.push({
-                          label: `Pay ${cUsed > 0 ? `${cUsed} ${pt.playedColor}` : ''}${cUsed > 0 && lUsed > 0 ? ' + ' : ''}${lUsed > 0 ? `${lUsed} Loco` : ''}`,
-                          extra,
-                        });
-                      }
+                      if (lUsed > remLoco) continue;
+                      const extra: Partial<Record<CardColor, number>> = {};
+                      if (cUsed > 0 && pt.playedColor !== 'locomotive') extra[pt.playedColor] = cUsed;
+                      if (lUsed > 0) extra.locomotive = lUsed;
+                      combos.push({
+                        label: `Pay ${[cUsed > 0 ? `${cUsed} ${CARD_LABELS[pt.playedColor]}` : '', lUsed > 0 ? `${lUsed} Loco` : ''].filter(Boolean).join(' + ')}`,
+                        extra,
+                      });
                     }
                     return combos.map((cb, idx) => (
                       <button
                         key={idx}
                         className="btn btn-primary"
-                        onClick={() =>
-                          dispatch({
-                            type: 'resolveTunnel',
-                            playerId: activePlayer.id,
-                            accept: true,
-                            extraCards: cb.extra,
-                          })
-                        }
+                        onClick={() => dispatch({ type: 'resolveTunnel', playerId: activePlayer.id, accept: true, extraCards: cb.extra })}
                       >
                         {cb.label}
                       </button>
                     ));
                   })()}
-                  <button
-                    className="btn btn-secondary"
-                    onClick={() =>
-                      dispatch({
-                        type: 'resolveTunnel',
-                        playerId: activePlayer.id,
-                        accept: false,
-                      })
-                    }
-                  >
-                    Abandon Tunnel (Keep Cards)
+                  <button className="btn btn-secondary" onClick={() => dispatch({ type: 'resolveTunnel', playerId: activePlayer.id, accept: false })}>
+                    Give Up (Keep Cards)
                   </button>
                 </div>
               ) : (
@@ -577,34 +710,15 @@ export const GameScreen: React.FC = () => {
           {game.phase === 'paris-flag-prompt' && game.pendingParisFlag && (
             <div className="action-banner">
               <strong>
-                <Icon name="flag" size={16} className="banner-icon" /> Paris French Flag: Keep 1 played{' '}
-                {CARD_LABELS[game.pendingParisFlag.color]} card toward your French Flag (+4 pts for
-                Blue + White + Red)?
+                <Icon name="flag" size={16} className="banner-icon" /> French Flag: keep 1 played {CARD_LABELS[game.pendingParisFlag.color]} card
+                toward a flag (Blue + White + Red = +4)?
               </strong>
               {canControl ? (
                 <div className="banner-actions">
-                  <button
-                    className="btn btn-primary"
-                    onClick={() =>
-                      dispatch({
-                        type: 'resolveParisFlag',
-                        playerId: activePlayer.id,
-                        keepCard: true,
-                      })
-                    }
-                  >
+                  <button className="btn btn-primary" onClick={() => dispatch({ type: 'resolveParisFlag', playerId: activePlayer.id, keepCard: true })}>
                     Keep {CARD_LABELS[game.pendingParisFlag.color]} Card
                   </button>
-                  <button
-                    className="btn btn-secondary"
-                    onClick={() =>
-                      dispatch({
-                        type: 'resolveParisFlag',
-                        playerId: activePlayer.id,
-                        keepCard: false,
-                      })
-                    }
-                  >
+                  <button className="btn btn-secondary" onClick={() => dispatch({ type: 'resolveParisFlag', playerId: activePlayer.id, keepCard: false })}>
                     Discard Normally
                   </button>
                 </div>
@@ -614,81 +728,48 @@ export const GameScreen: React.FC = () => {
             </div>
           )}
 
-          {selectedRoute && canControl && routePaymentOptions.length > 0 && (
-            <div className="action-banner">
-              <div>
-                <strong>
-                  Claim {cityById.get(selectedRoute.from)?.name} –{' '}
-                  {cityById.get(selectedRoute.to)?.name} ({selectedRoute.length}{' '}
-                  {selectedRoute.color}): Choose cards to play
-                </strong>
-              </div>
-              <div className="banner-actions">
-                {routePaymentOptions.map((opt, i) => (
-                  <button
-                    key={i}
-                    className="btn btn-primary btn-sm"
-                    onClick={() => claimSelectedRoute(selectedRoute, opt.cardsUsed)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setSelectedRouteId(null)}
-                >
-                  Cancel
-                </button>
-              </div>
-              {routeAllowsSubstitutes(map, selectedRoute) && (
-                <SubstitutePaymentPicker
-                  key={selectedRoute.id}
-                  map={map}
-                  route={selectedRoute}
-                  hand={activePlayer.hand}
-                  onClaim={(cards) => claimSelectedRoute(selectedRoute, cards)}
-                />
-              )}
-            </div>
+          {selectedRoute && canControl && playing && (
+            <ClaimPanel
+              key={selectedRoute.id}
+              game={game}
+              map={map}
+              variant={variant}
+              route={selectedRoute}
+              player={activePlayer}
+              options={routePaymentOptions}
+              onClaim={(cardsUsed, extras) => {
+                dispatch({ type: 'claimRoute', playerId: activePlayer.id, routeId: selectedRoute.id, cardsUsed, ...extras });
+                setSelectedRouteId(null);
+              }}
+              onCancel={() => setSelectedRouteId(null)}
+            />
           )}
 
           {selectedStationCityId && canControl && stationPaymentOptions.length > 0 && (
             <div className="action-banner">
-              <div>
-                <strong>
-                  Build Station in {cityById.get(selectedStationCityId)?.name}: Choose cards to
-                  discard
-                </strong>
-              </div>
+              <strong>
+                <Icon name="station" size={16} className="banner-icon" /> Build a Station in {cityName(selectedStationCityId)}: choose cards
+              </strong>
               <div className="banner-actions">
                 {stationPaymentOptions.map((opt, i) => (
                   <button
                     key={i}
                     className="btn btn-primary btn-sm"
                     onClick={() => {
-                      dispatch({
-                        type: 'buildStation',
-                        playerId: activePlayer.id,
-                        cityId: selectedStationCityId,
-                        cardsUsed: opt.cardsUsed,
-                      });
+                      dispatch({ type: 'buildStation', playerId: activePlayer.id, cityId: selectedStationCityId, cardsUsed: opt.cardsUsed });
                       setSelectedStationCityId(null);
                     }}
                   >
                     {opt.label}
                   </button>
                 ))}
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setSelectedStationCityId(null)}
-                >
+                <button className="btn btn-secondary btn-sm" onClick={() => setSelectedStationCityId(null)}>
                   Cancel
                 </button>
               </div>
             </div>
           )}
 
-          {/* SVG Board Map */}
           <BoardMap
             map={map}
             game={game}
@@ -696,26 +777,17 @@ export const GameScreen: React.FC = () => {
             interactive={canControl}
             highlightedCities={highlightedCities}
             highlightedRoutes={highlightedRoutes}
-            citySelectMode={
-              game.phase === 'setup-depots'
-                ? placingMyDepot
-                  ? 'depot'
-                  : 'none'
-                : canControl
-                  ? citySelectMode
-                  : 'none'
-            }
+            citySelectMode={boardMode}
             onSelectRoute={handleSelectRoute}
             onSelectCity={handleSelectCity}
           />
 
-          {/* Bottom Player Hand & Destination Tickets */}
           <div className="player-bottom-bar">
             <div className="hand-section">
               <div className="section-label">
                 <span>
-                  <Icon name="cards" size={14} /> {viewingPlayer.name}&apos;s Hand (
-                  {handTotal(viewingPlayer.hand)} cards)
+                  <Icon name="cards" size={14} /> {viewingPlayer.name}&apos;s Hand ({handTotal(viewingPlayer.hand)} cards
+                  {variant.railsAndSailsRules ? ` + ${shipHandTotal(viewingPlayer.shipHand)} ship cards` : ''})
                 </span>
                 {map.locomotiveUsage !== 'all' && (
                   <span className="rule-hint-pill">
@@ -725,31 +797,118 @@ export const GameScreen: React.FC = () => {
               </div>
               {/* Keyed by player so hot-seat handovers don't pulse every card */}
               <div className="hand-cards-row" key={viewingPlayer.id}>
-                {ALL_CARD_COLORS.map((c) => {
-                  if (c !== 'locomotive' && !map.deckColors.includes(c)) return null;
-                  return <HandCard key={c} color={c} count={viewingPlayer.hand[c] ?? 0} />;
-                })}
+                {ALL_CARD_COLORS.map((c) =>
+                  c !== 'locomotive' && !map.deckColors.includes(c) ? null : (
+                    <HandCard
+                      key={c}
+                      color={c}
+                      count={viewingPlayer.hand[c] ?? 0}
+                      harbor={c !== 'locomotive' ? viewingPlayer.harborTrainCards?.[c] : undefined}
+                    />
+                  ),
+                )}
               </div>
+              {variant.railsAndSailsRules && (
+                <div className="hand-cards-row ship-row" key={`${viewingPlayer.id}-ships`}>
+                  {map.deckColors.map((c) => (
+                    <ShipHandCard key={c} color={c} single={viewingPlayer.shipHand[c]?.single ?? 0} double={viewingPlayer.shipHand[c]?.double ?? 0} />
+                  ))}
+                </div>
+              )}
+              {(variant.italyRegionRules || variant.africaTerrainRules || viewingTeam) && (
+                <div className="hand-extras">
+                  {variant.italyRegionRules && (
+                    <span className="extra-pill">
+                      <Icon name="ferry" size={13} /> {viewingPlayer.ferryCards}/2 Ferry cards
+                    </span>
+                  )}
+                  {variant.africaTerrainRules && (
+                    <span className="extra-pill">
+                      <Icon name="sun" size={13} /> {viewingPlayer.terrainCards.desert} · <Icon name="palm" size={13} />{' '}
+                      {viewingPlayer.terrainCards.jungle} · <Icon name="mountain" size={13} /> {viewingPlayer.terrainCards.mountain} Terrain
+                    </span>
+                  )}
+                  {viewingTeam && (
+                    <span className="extra-pill team-rack" title="Team cardholder (usable by both teammates)">
+                      <Icon name="cards" size={13} /> Team cardholder:{' '}
+                      {ALL_CARD_COLORS.filter((c) => (viewingTeam.sharedHand[c] ?? 0) > 0)
+                        .map((c) => `${viewingTeam.sharedHand[c]} ${CARD_LABELS[c]}`)
+                        .join(', ') || 'empty'}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="tickets-section">
               <div className="section-label">
                 <span>
-                  <Icon name="ticket" size={14} /> Destination Tickets ({viewingPlayer.tickets.length})
+                  <Icon name="ticket" size={14} /> Destination Tickets ({viewingPlayer.tickets.length}
+                  {viewingTeam ? ` + ${viewingTeam.sharedTickets.length} team` : ''})
                 </span>
-                <span className="muted-sub">Hover to locate on map</span>
+                {variant.teamAsiaRules && canStartAction && viewingPlayer.id === activePlayer.id && viewingPlayer.tickets.length > 0 ? (
+                  shareIds ? (
+                    <span className="banner-actions">
+                      <button
+                        className="btn btn-xs btn-primary"
+                        disabled={shareIds.length === 0}
+                        onClick={() => {
+                          dispatch({ type: 'shareTeamTickets', playerId: activePlayer.id, ticketIds: shareIds });
+                          setShareIds(null);
+                        }}
+                      >
+                        Share {shareIds.length}
+                      </button>
+                      <button className="btn btn-xs btn-secondary" onClick={() => setShareIds(null)}>
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button className="btn btn-xs btn-secondary" onClick={() => setShareIds([])} title="Uses your turn">
+                      Share with team…
+                    </button>
+                  )
+                ) : (
+                  <span className="muted-sub">Hover to locate on map</span>
+                )}
               </div>
               <div className="tickets-row" key={viewingPlayer.id}>
                 {viewingPlayer.tickets.map((t) => {
-                  const evalRes = evaluateTicket(t, viewingEffectiveRoutes);
+                  const evalRes = evaluateTicket(t, viewingEffectiveRoutes, map);
+                  const picked = shareIds?.includes(t.id);
                   return (
-                    <TicketStub
+                    <div
                       key={t.id}
-                      name={formatTicketName(t)}
-                      points={evalRes.points}
-                      completed={evalRes.completed}
-                      onHover={(hovering) => setHoveredTicket(hovering ? t : null)}
-                    />
+                      className={shareIds ? `share-pick ${picked ? 'picked' : ''}` : undefined}
+                      onClick={
+                        shareIds
+                          ? () =>
+                              setShareIds((prev) =>
+                                prev!.includes(t.id) ? prev!.filter((x) => x !== t.id) : prev!.length < 2 ? [...prev!, t.id] : prev,
+                              )
+                          : undefined
+                      }
+                    >
+                      <TicketStub
+                        name={formatTicketName(t)}
+                        points={evalRes.points}
+                        completed={evalRes.completed}
+                        onHover={(h) => setHoveredTicket(h ? t : null)}
+                      />
+                    </div>
+                  );
+                })}
+                {viewingTeam?.sharedTickets.map((t) => {
+                  const evalRes = evaluateTicket(t, viewingEffectiveRoutes, map);
+                  return (
+                    <div key={t.id} className="team-ticket" title="Team ticket">
+                      <TicketStub
+                        name={`Team · ${formatTicketName(t)}`}
+                        points={evalRes.points}
+                        completed={evalRes.completed}
+                        onHover={(h) => setHoveredTicket(h ? t : null)}
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -757,29 +916,19 @@ export const GameScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Sidebar: Market, Actions, Players, Log */}
         <aside className="game-sidebar">
-          {/* Train Card Market & Deck */}
           <div className="sidebar-panel">
-            <div className="panel-title">Train Card Market &amp; Actions</div>
+            <div className="panel-title">Card Market &amp; Actions</div>
 
             {needsWarehousePlacementFirst && canControl && (
               <div className="warehouse-prompt">
-                <div className="small-bold">
-                  Warehouses &amp; Depots: Place 1 deck card into a Warehouse before drawing:
-                </div>
+                <div className="small-bold">Warehouses &amp; Depots: put the top deck card into a Warehouse before drawing:</div>
                 <div className="warehouse-btns">
                   {game.players.map((p) => (
                     <button
                       key={p.id}
                       className="btn btn-xs btn-secondary"
-                      onClick={() =>
-                        dispatch({
-                          type: 'placeWarehouseCard',
-                          playerId: activePlayer.id,
-                          targetPlayerId: p.id,
-                        })
-                      }
+                      onClick={() => dispatch({ type: 'placeWarehouseCard', playerId: activePlayer.id, targetPlayerId: p.id })}
                     >
                       <Icon name="warehouse" size={12} /> {p.name} ({p.warehouseCards.length})
                     </button>
@@ -788,23 +937,27 @@ export const GameScreen: React.FC = () => {
               </div>
             )}
 
-            <div className="faceup-grid">
+            {variant.teamAsiaRules && canDraw && game.drawsTakenThisTurn === 0 && (
+              <div className="market-toggle">
+                <span>First card goes to:</span>
+                <button className={`choice-chip ${!toTeamRack ? 'active' : ''}`} onClick={() => setToTeamRack(false)}>
+                  Your hand
+                </button>
+                <button className={`choice-chip ${toTeamRack ? 'active' : ''}`} onClick={() => setToTeamRack(true)}>
+                  Team cardholder
+                </button>
+              </div>
+            )}
+
+            <div className={`faceup-grid ${variant.railsAndSailsRules ? 'faceup-grid-6' : ''}`}>
               {game.faceUpCards.map((c, idx) => {
                 const isLoco = c === 'locomotive';
-                const blockedSecondLoco =
-                  isLoco && map.faceUpLocoCostsTwoDraws && game.drawsTakenThisTurn > 0;
-                const disabled =
-                  !canControl ||
-                  game.phase !== 'playing' ||
-                  Boolean(activePlayer.pendingTickets) ||
-                  blockedSecondLoco ||
-                  needsWarehousePlacementFirst;
-
+                const blockedSecondLoco = isLoco && map.faceUpLocoCostsTwoDraws && game.drawsTakenThisTurn > 0;
                 return (
                   <FaceUpCard
-                    key={idx}
+                    key={`t${idx}`}
                     color={c}
-                    disabled={disabled}
+                    disabled={!canDraw || blockedSecondLoco || game.drawsTakenThisTurn >= 2}
                     showTwoDrawBadge={isLoco && map.faceUpLocoCostsTwoDraws}
                     onDraw={(el) => {
                       armCardFlight(el);
@@ -812,28 +965,70 @@ export const GameScreen: React.FC = () => {
                         type: 'drawFaceUpCard',
                         playerId: activePlayer.id,
                         slotIndex: idx,
+                        toTeamRack: variant.teamAsiaRules && game.drawsTakenThisTurn === 0 ? toTeamRack : undefined,
+                        refillFrom: variant.railsAndSailsRules ? refillFrom : undefined,
                       });
                     }}
                   />
                 );
               })}
+              {variant.railsAndSailsRules &&
+                game.faceUpShipCards.map((sc, idx) => {
+                  const [col, val] = sc.split(':') as [TrainColor, string];
+                  return (
+                    <FaceUpShipCard
+                      key={`s${idx}`}
+                      color={col}
+                      double={val === '2'}
+                      disabled={!canDraw || game.drawsTakenThisTurn >= 2}
+                      onDraw={() =>
+                        dispatch({ type: 'drawFaceUpShipCard', playerId: activePlayer.id, slotIndex: idx, refillFrom })
+                      }
+                    />
+                  );
+                })}
             </div>
+
+            {variant.railsAndSailsRules && (
+              <div className="market-toggle">
+                <span>Refill a taken card from:</span>
+                <button className={`choice-chip ${refillFrom === 'train' ? 'active' : ''}`} onClick={() => setRefillFrom('train')}>
+                  <Icon name="train" size={12} /> Train deck
+                </button>
+                <button className={`choice-chip ${refillFrom === 'ship' ? 'active' : ''}`} onClick={() => setRefillFrom('ship')}>
+                  <Icon name="ship" size={12} /> Ship deck
+                </button>
+              </div>
+            )}
+
+            {variant.africaTerrainRules && (
+              <div className="faceup-grid faceup-grid-3">
+                {game.faceUpTerrainCards.map((tc, idx) => (
+                  <TerrainCard
+                    key={idx}
+                    terrain={tc}
+                    disabled={!canDraw || game.drawsTakenThisTurn >= 2}
+                    onDraw={() => dispatch({ type: 'drawTerrainCard', playerId: activePlayer.id, slotIndex: idx })}
+                  />
+                ))}
+                <TerrainCard
+                  count={game.terrainDeck.length}
+                  disabled={!canDraw || game.drawsTakenThisTurn >= 2 || game.terrainDeck.length + game.terrainDiscard.length === 0}
+                  onDraw={() => dispatch({ type: 'drawTerrainCard', playerId: activePlayer.id })}
+                />
+              </div>
+            )}
 
             <div className="deck-actions-grid">
               <button
                 className="btn btn-primary deck-draw-btn"
-                disabled={
-                  !canControl ||
-                  game.phase !== 'playing' ||
-                  Boolean(activePlayer.pendingTickets) ||
-                  needsWarehousePlacementFirst ||
-                  game.trainDeck.length + game.trainDiscard.length === 0
-                }
+                disabled={!canDraw || game.trainDeck.length + game.trainDiscard.length === 0}
                 onClick={(e) => {
                   armCardFlight(e.currentTarget.querySelector('.deck-stack'));
                   dispatch({
                     type: 'drawDeckCard',
                     playerId: activePlayer.id,
+                    toTeamRack: variant.teamAsiaRules && game.drawsTakenThisTurn === 0 ? toTeamRack : undefined,
                   });
                 }}
               >
@@ -844,39 +1039,115 @@ export const GameScreen: React.FC = () => {
                 Blind Draw ({game.trainDeck.length} deck / {game.trainDiscard.length} disc)
               </button>
 
-              <button
-                className="btn btn-secondary"
-                disabled={
-                  !canControl ||
-                  game.phase !== 'playing' ||
-                  game.drawsTakenThisTurn > 0 ||
-                  Boolean(game.warehouseCardPlacedThisTurn) ||
-                  Boolean(activePlayer.pendingTickets) ||
-                  game.ticketDeck.length === 0
-                }
-                onClick={() =>
-                  dispatch({
-                    type: 'drawTickets',
-                    playerId: activePlayer.id,
-                  })
-                }
-              >
-                <Icon name="ticket" size={15} /> Draw Tickets ({game.ticketDeck.length} left)
-              </button>
+              {variant.railsAndSailsRules && (
+                <button
+                  className="btn btn-primary deck-draw-btn"
+                  disabled={!canDraw || game.drawsTakenThisTurn >= 2 || game.shipDeck.length + game.shipDiscard.length === 0}
+                  onClick={() => dispatch({ type: 'drawShipDeckCard', playerId: activePlayer.id })}
+                >
+                  <span className="deck-stack" aria-hidden>
+                    <CardBack className="deck-back-under" />
+                    <CardBack />
+                  </span>
+                  <Icon name="ship" size={14} /> Blind Ship Draw ({game.shipDeck.length})
+                </button>
+              )}
+
+              <div className="btn-row">
+                <button
+                  className="btn btn-secondary"
+                  style={{ flex: 1 }}
+                  disabled={!canStartAction || ticketsBlocked || drawableTicketCount(game) === 0}
+                  title={ticketsBlocked ? 'Available after the second Ticket Draft' : undefined}
+                  onClick={() =>
+                    dispatch({
+                      type: 'drawTickets',
+                      playerId: activePlayer.id,
+                      shortCount: variant.germanyPassengerRules ? germanyShort : undefined,
+                    })
+                  }
+                >
+                  <Icon name="ticket" size={15} /> Draw Tickets ({drawableTicketCount(game)} left)
+                </button>
+                {variant.germanyPassengerRules && (
+                  <select
+                    className="input-field input-sm ticket-mix-select"
+                    value={germanyShort}
+                    onChange={(e) => setGermanyShort(Number(e.target.value))}
+                    title="How many Short tickets (the rest are Long)"
+                  >
+                    {Array.from({ length: variant.midGameTicketsDraw + 1 }, (_, n) => (
+                      <option key={n} value={n}>
+                        {n} Short / {variant.midGameTicketsDraw - n} Long
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {variant.italyRegionRules && (
+                <button
+                  className="btn btn-secondary"
+                  disabled={!canStartAction || activePlayer.ferryCards >= 2 || game.italyFerryDeckCount <= 0}
+                  onClick={() => dispatch({ type: 'drawFerryCard', playerId: activePlayer.id })}
+                >
+                  <Icon name="ferry" size={15} /> Draw 1 Ferry Card ({game.italyFerryDeckCount} left)
+                </button>
+              )}
+
+              {variant.ukTechnologyRules && (
+                <button
+                  className="btn btn-secondary"
+                  disabled={!canStartAction || Boolean(activePlayer.ukBoughtTechThisTurn)}
+                  onClick={() => setShowUkTechModal(true)}
+                >
+                  <Icon name="gear" size={15} /> Buy Technology ({activePlayer.technologies.length} owned)
+                </button>
+              )}
+
+              {variant.railsAndSailsRules && (
+                <>
+                  <button
+                    className="btn btn-secondary"
+                    disabled={!canStartAction || activePlayer.harborsRemaining <= 0}
+                    onClick={() => setCitySelectMode(citySelectMode === 'harbor' ? 'none' : 'harbor')}
+                  >
+                    <Icon name="ferry" size={15} /> Build Harbor ({activePlayer.harborsRemaining} left)
+                  </button>
+                  <div className="btn-row exchange-row">
+                    <input
+                      type="number"
+                      className="input-field input-sm"
+                      min={1}
+                      max={60}
+                      value={exchangeCount}
+                      onChange={(e) => setExchangeCount(Math.max(1, Number(e.target.value) || 1))}
+                      aria-label="Pieces to exchange"
+                    />
+                    <button
+                      className="btn btn-xs btn-secondary"
+                      disabled={!canStartAction || activePlayer.trainsRemaining < exchangeCount}
+                      onClick={() => dispatch({ type: 'exchangePieces', playerId: activePlayer.id, direction: 'trains-to-ships', count: exchangeCount })}
+                    >
+                      <Icon name="train" size={12} /> <Icon name="swap" size={12} /> <Icon name="ship" size={12} />
+                    </button>
+                    <button
+                      className="btn btn-xs btn-secondary"
+                      disabled={!canStartAction || activePlayer.shipsRemaining < exchangeCount}
+                      onClick={() => dispatch({ type: 'exchangePieces', playerId: activePlayer.id, direction: 'ships-to-trains', count: exchangeCount })}
+                    >
+                      <Icon name="ship" size={12} /> <Icon name="swap" size={12} /> <Icon name="train" size={12} />
+                    </button>
+                    <span className="muted-sub">−1 pt each</span>
+                  </div>
+                </>
+              )}
 
               {map.stationsPerPlayer > 0 && (
                 <button
                   className="btn btn-secondary"
-                  disabled={
-                    !canControl ||
-                    game.phase !== 'playing' ||
-                    game.drawsTakenThisTurn > 0 ||
-                    activePlayer.stationsRemaining <= 0 ||
-                    getStationPaymentOptions(game, activePlayer.id).length === 0
-                  }
-                  onClick={() =>
-                    setCitySelectMode(citySelectMode === 'station' ? 'none' : 'station')
-                  }
+                  disabled={!canStartAction || activePlayer.stationsRemaining <= 0 || getStationPaymentOptions(game, activePlayer.id).length === 0}
+                  onClick={() => setCitySelectMode(citySelectMode === 'station' ? 'none' : 'station')}
                 >
                   <Icon name="station" size={15} /> Build Station ({activePlayer.stationsRemaining} left)
                 </button>
@@ -885,12 +1156,8 @@ export const GameScreen: React.FC = () => {
               {game.warehousesAndDepots && (
                 <button
                   className="btn btn-secondary"
-                  disabled={
-                    !canControl || game.phase !== 'playing' || activePlayer.depotsRemaining <= 0
-                  }
-                  onClick={() =>
-                    setCitySelectMode(citySelectMode === 'depot' ? 'none' : 'depot')
-                  }
+                  disabled={!canControl || !playing || activePlayer.depotsRemaining <= 0}
+                  onClick={() => setCitySelectMode(citySelectMode === 'depot' ? 'none' : 'depot')}
                 >
                   <Icon name="depot" size={15} /> Place Depot (Free · {activePlayer.depotsRemaining} left)
                 </button>
@@ -898,68 +1165,155 @@ export const GameScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Players Standings Panel */}
           <div className="sidebar-panel">
-            <div className="panel-title">Players</div>
+            <div className="panel-title">
+              Players
+              {variant.japanBulletTrainRules ? ` · ${game.bulletTrainsRemaining} Bullet Trains left` : ''}
+            </div>
             <div className="players-list">
-              {game.players.map((p, idx) => (
-                <PlayerRow
-                  key={p.id}
-                  player={p}
-                  isTurn={idx === game.currentPlayerIndex}
-                  handCount={handTotal(p.hand)}
-                  pieceName={map.pieceName}
-                >
-                  {map.stationsPerPlayer > 0 && (
-                    <span title="Stations left">
-                      <Icon name="station" size={13} /> {p.stationsRemaining}
-                    </span>
-                  )}
-                  {map.id === 'legendary-asia' && p.mountainTrainsDiscarded > 0 && (
-                    <span title="Trains on Mountain Crossings">
-                      <Icon name="mountain" size={13} /> {p.mountainTrainsDiscarded}X
-                    </span>
-                  )}
-                  {map.id === 'paris' && (
-                    <span title="French Flags completed (cards held)">
-                      <Icon name="flag" size={13} /> {p.parisFlagsCompleted} ({p.parisFlagCards.join('/') || '—'})
-                    </span>
-                  )}
-                  {game.warehousesAndDepots && (
-                    <span title="Depots left · Warehouse cards">
-                      <Icon name="depot" size={13} /> {p.depotsRemaining} · <Icon name="warehouse" size={13} />{' '}
-                      {p.warehouseCards.length}
-                    </span>
-                  )}
-                </PlayerRow>
-              ))}
+              {game.players.map((p, idx) => {
+                const seeSecret = controls(p) || game.phase === 'game-over';
+                return (
+                  <PlayerRow
+                    key={p.id}
+                    player={p}
+                    isTurn={idx === game.currentPlayerIndex}
+                    handCount={handTotal(p.hand)}
+                    pieceName={variant.railsAndSailsRules ? 'Trains' : map.pieceName}
+                  >
+                    {p.teamId !== undefined && <span>Team {p.teamId + 1}</span>}
+                    {map.stationsPerPlayer > 0 && (
+                      <span title="Stations left">
+                        <Icon name="station" size={13} /> {p.stationsRemaining}
+                      </span>
+                    )}
+                    {variant.berlinSubways && (
+                      <span title="Subway cars left">
+                        <Icon name="subway" size={13} /> {p.subwaysRemaining}
+                      </span>
+                    )}
+                    {variant.railsAndSailsRules && (
+                      <span title="Ships left · Harbors built">
+                        <Icon name="ship" size={13} /> {p.shipsRemaining} · <Icon name="ferry" size={13} /> {p.harborsBuilt.length}/
+                        {map.harborsPerPlayer ?? 3}
+                      </span>
+                    )}
+                    {map.id === 'legendary-asia' && p.mountainTrainsDiscarded > 0 && (
+                      <span title="Trains on Mountain Crossings">
+                        <Icon name="mountain" size={13} /> {p.mountainTrainsDiscarded}X
+                      </span>
+                    )}
+                    {variant.parisFlagsBonus && (
+                      <span title="French Flags (cards held)">
+                        <Icon name="flag" size={13} /> {p.parisFlagsCompleted} ({p.parisFlagCards.join('/') || '—'})
+                      </span>
+                    )}
+                    {variant.amsterdamMerchandiseBonus && (
+                      <span title="Merchandise cards">
+                        <Icon name="cart" size={13} /> {p.merchandiseCards}
+                      </span>
+                    )}
+                    {variant.sanFranciscoTouristBonus && (
+                      <span title="Tourist tokens">
+                        <Icon name="medal" size={13} /> {p.touristTokens.length}/7
+                      </span>
+                    )}
+                    {variant.africaTerrainRules && (
+                      <span title="Terrain cards (desert · jungle · mountain)">
+                        <Icon name="sun" size={12} />
+                        {p.terrainCards.desert} <Icon name="palm" size={12} />
+                        {p.terrainCards.jungle} <Icon name="mountain" size={12} />
+                        {p.terrainCards.mountain}
+                      </span>
+                    )}
+                    {variant.germanyPassengerRules && (
+                      <span title="Passengers collected">
+                        <Icon name="meeple" size={13} /> {Object.values(p.passengers).reduce((s, n) => s + n, 0)}
+                      </span>
+                    )}
+                    {variant.polandCountryRules && (
+                      <span title="Country cards">
+                        <Icon name="flag" size={13} /> {p.polandCountryCards.reduce((s, c) => s + c.points, 0)}
+                      </span>
+                    )}
+                    {variant.iberiaFestivalRules && (
+                      <span title="Festival cards">
+                        <Icon name="flag" size={13} /> {Object.values(p.festivalCards).reduce((s, n) => s + n, 0)}
+                      </span>
+                    )}
+                    {variant.nederlandTollRules && (
+                      <span title="Bridge Toll tokens (secret)">
+                        <Icon name="coin" size={13} /> {seeSecret ? p.bridgeTokens : '?'}
+                        {p.loans > 0 ? ` · ${p.loans} Loan${p.loans > 1 ? 's' : ''}` : ''}
+                      </span>
+                    )}
+                    {variant.japanBulletTrainRules && (
+                      <span title="Bullet Train track">
+                        <Icon name="bullet" size={13} /> {p.bulletTrainTrack}
+                      </span>
+                    )}
+                    {variant.ukTechnologyRules && (
+                      <span title={p.technologies.join(', ') || 'No Technologies yet'}>
+                        <Icon name="gear" size={13} /> {p.technologies.length}
+                      </span>
+                    )}
+                    {game.warehousesAndDepots && (
+                      <span title="Depots left · Warehouse cards">
+                        <Icon name="depot" size={13} /> {p.depotsRemaining} · <Icon name="warehouse" size={13} /> {p.warehouseCards.length}
+                      </span>
+                    )}
+                  </PlayerRow>
+                );
+              })}
             </div>
           </div>
 
-          {/* Route Scoring Reference Table */}
+          {variant.northernLightsRules && game.activeNorthernLightsBonuses.length > 0 && (
+            <div className="sidebar-panel compact-panel">
+              <div className="panel-title">Bonus Cards in Play</div>
+              <div className="bonus-list">
+                {game.activeNorthernLightsBonuses.map((bid) => {
+                  const def = NORTHERN_LIGHTS_BONUS_CARDS.find((d) => d.id === bid);
+                  if (!def) return null;
+                  return (
+                    <div key={bid} className="bonus-item">
+                      <span className="bonus-points">+{def.points}</span>
+                      <span>
+                        <strong>{def.name}</strong> <span className="muted-sub">{def.description}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="sidebar-panel compact-panel">
-            <div className="panel-title">Route Scoring Table</div>
+            <div className="panel-title">Route Scoring</div>
             <div className="scoring-mini-table">
               {Object.entries(map.routeScoring).map(([len, pts]) => (
                 <div key={len} className="score-cell">
                   <div className="score-len">
                     {len} <Icon name="train" size={11} />
                   </div>
-                  <div className="score-pts">{pts} pt{pts === 1 ? '' : 's'}</div>
+                  <div className="score-pts">{pts}</div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Game Log & Chat */}
           <div className="sidebar-panel log-panel">
             <div className="panel-title">Game Log</div>
+            {/* Newest first in the DOM + column-reverse keeps the panel scrolled to the latest line */}
             <div className="log-scroll">
-              {game.log.slice(-20).map((entry, idx) => (
-                <div key={idx} className="log-line">
-                  {entry}
-                </div>
-              ))}
+              {game.log
+                .slice(-20)
+                .reverse()
+                .map((entry, idx) => (
+                  <div key={idx} className="log-line">
+                    {entry}
+                  </div>
+                ))}
             </div>
             {online && (
               <div className="chat-box">
@@ -980,13 +1334,7 @@ export const GameScreen: React.FC = () => {
                     }
                   }}
                 >
-                  <input
-                    type="text"
-                    className="input-field input-sm"
-                    placeholder="Chat..."
-                    value={chatText}
-                    onChange={(e) => setChatText(e.target.value)}
-                  />
+                  <input type="text" className="input-field input-sm" placeholder="Chat..." value={chatText} onChange={(e) => setChatText(e.target.value)} />
                   <button type="submit" className="btn btn-sm btn-primary">
                     Send
                   </button>
@@ -997,122 +1345,28 @@ export const GameScreen: React.FC = () => {
         </aside>
       </div>
 
-      {/* End-of-Game Final Score Breakdown Modal */}
-      {game.phase === 'game-over' && game.finalScores && !inspectBoardAfterGame && (
-        <div className="modal-backdrop">
-          <div className="modal-card gameover-modal">
-            <div className="modal-header">
-              <div>
-                <h2>
-                  <Icon name="trophy" size={22} className="title-icon" /> Game Over — Final Score Breakdown
-                </h2>
-                <p className="muted-sub">
-                  Winner{game.winnerIds.length > 1 ? 's' : ''}:{' '}
-                  <strong>
-                    {game.finalScores
-                      .filter((b) => game.winnerIds.includes(b.playerId))
-                      .map((b) => `${b.playerName} (${b.totalScore} pts)`)
-                      .join(', ')}
-                  </strong>
-                </p>
-              </div>
-              <div className="banner-actions">
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => setInspectBoardAfterGame(true)}
-                >
-                  <Icon name="eye" size={15} /> Inspect Board
-                </button>
-                {!online && (
-                  <button className="btn btn-primary" onClick={playAgainLocal}>
-                    Play Again
-                  </button>
-                )}
-              </div>
-            </div>
+      {showUkTechModal && canStartAction && (
+        <UkTechModal
+          game={game}
+          variant={variant}
+          player={activePlayer}
+          onBuy={(techId, cardsUsed) => {
+            dispatch({ type: 'buyTechnology', playerId: activePlayer.id, techId, cardsUsed });
+            setShowUkTechModal(false);
+          }}
+          onClose={() => setShowUkTechModal(false)}
+        />
+      )}
 
-            <div className="score-table-wrap">
-              <table className="score-breakdown-table">
-                <thead>
-                  <tr>
-                    <th>Player</th>
-                    <th>Routes</th>
-                    <th>Tickets (+)</th>
-                    <th>Tickets (−)</th>
-                    {map.stationsPerPlayer > 0 && <th>Stations (+4)</th>}
-                    {variant.longestPathBonus > 0 && <th>Longest Path</th>}
-                    {variant.globetrotterBonus > 0 && <th>Globetrotter</th>}
-                    {variant.asianExplorerBonus && <th>Asian Explorer</th>}
-                    {variant.mandalaBonus && <th>Mandala</th>}
-                    {variant.newYorkTouristBonus && <th>Attractions</th>}
-                    {variant.londonDistrictsBonus && <th>Districts</th>}
-                    {variant.parisFlagsBonus && <th>Flags</th>}
-                    {map.id === 'legendary-asia' && <th>Mountains</th>}
-                    {game.warehousesAndDepots && <th>Depots</th>}
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {game.finalScores.map((b) => {
-                    const isWinner = game.winnerIds.includes(b.playerId);
-                    const posPts = b.completedTickets.reduce((s, x) => s + x.points, 0);
-                    const negPts = b.incompleteTickets.reduce((s, x) => s + x.points, 0);
-                    return (
-                      <tr key={b.playerId} className={isWinner ? 'winner-row' : ''}>
-                        <td>
-                          <span
-                            className="color-dot"
-                            style={{ background: PLAYER_COLOR_HEX[b.playerColor].main }}
-                          />{' '}
-                          <strong>{b.playerName}</strong>{' '}
-                          {isWinner && <Icon name="crown" size={15} className="winner-crown" title="Winner" />}
-                        </td>
-                        <td>{b.routePoints}</td>
-                        <td className="pos-cell">
-                          +{posPts} ({b.completedTicketCount})
-                        </td>
-                        <td className="neg-cell">
-                          {negPts > 0 ? `−${negPts} (${b.incompleteTickets.length})` : '0'}
-                        </td>
-                        {map.stationsPerPlayer > 0 && <td>+{b.stationUnusedPoints}</td>}
-                        {variant.longestPathBonus > 0 && (
-                          <td>
-                            {b.longestPathLength} <Icon name="train" size={12} />{' '}
-                            {b.longestPathBonus > 0 ? `(+${b.longestPathBonus})` : ''}
-                          </td>
-                        )}
-                        {variant.globetrotterBonus > 0 && (
-                          <td>{b.globetrotterBonus > 0 ? `+${b.globetrotterBonus}` : '—'}</td>
-                        )}
-                        {variant.asianExplorerBonus && (
-                          <td>
-                            {b.connectedCitiesCount} cities{' '}
-                            {b.asianExplorerBonus > 0 ? `(+${b.asianExplorerBonus})` : ''}
-                          </td>
-                        )}
-                        {variant.mandalaBonus && (
-                          <td>
-                            {b.mandalaCount} (+{b.mandalaBonus})
-                          </td>
-                        )}
-                        {variant.newYorkTouristBonus && <td>+{b.touristBonus}</td>}
-                        {variant.londonDistrictsBonus && <td>+{b.districtBonus}</td>}
-                        {variant.parisFlagsBonus && <td>+{b.parisFlagBonus}</td>}
-                        {map.id === 'legendary-asia' && <td>+{b.mountainCrossingPoints}</td>}
-                        {game.warehousesAndDepots && (
-                          <td>{b.depotBonus > 0 ? `+${b.depotBonus}` : '0'}</td>
-                        )}
-                        <td className="total-cell">
-                          <strong>{b.totalScore}</strong>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+      {game.phase === 'game-over' && game.finalScores && !inspectBoardAfterGame && (
+        <GameOverModal
+          game={game}
+          map={map}
+          variant={variant}
+          canPlayAgain={!online}
+          onInspect={() => setInspectBoardAfterGame(true)}
+          onPlayAgain={playAgainLocal}
+        />
       )}
 
       {game.phase === 'game-over' && inspectBoardAfterGame && (
@@ -1123,9 +1377,7 @@ export const GameScreen: React.FC = () => {
         </div>
       )}
 
-      {showRules && (
-        <RulebookModal onClose={() => setShowRules(false)} initialTopicId={map.id} />
-      )}
+      {showRules && <RulebookModal onClose={() => setShowRules(false)} initialTopicId={map.id} />}
     </div>
   );
 };

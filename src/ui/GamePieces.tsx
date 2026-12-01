@@ -2,7 +2,7 @@
 // so the big GameScreen tree never re-renders just to animate.
 
 import React from 'react';
-import type { CardColor, PlayerState } from '@/game/types';
+import type { CardColor, PlayerState, TerrainType, TrainColor } from '@/game/types';
 import { flyArmedCardTo, useChangeAnimation, useValuePulse } from './fx';
 import { Icon, PLAYER_COLOR_HEX, TrainCardArt, trainCardStyle } from './svgArt';
 
@@ -22,7 +22,7 @@ export const CARD_LABELS: Record<CardColor, string> = {
 };
 
 /** A card in the viewing player's hand: pulses when the count changes and catches drawn-card flights. */
-export const HandCard: React.FC<{ color: CardColor; count: number }> = ({ color, count }) => {
+export const HandCard: React.FC<{ color: CardColor; count: number; harbor?: number }> = ({ color, count, harbor }) => {
   const ref = useValuePulse<HTMLDivElement>(count);
   const prev = React.useRef(count);
   React.useEffect(() => {
@@ -40,7 +40,90 @@ export const HandCard: React.FC<{ color: CardColor; count: number }> = ({ color,
       <TrainCardArt color={color} iconSize={20} />
       <span className="chip-name">{faceLabel(color)}</span>
       <span className="chip-count">×{count}</span>
+      {harbor ? (
+        <span className="tcard-corner" title={`${harbor} with the harbor symbol`}>
+          <Icon name="ferry" size={9} strokeWidth={2.4} />
+          {harbor}
+        </span>
+      ) : null}
     </div>
+  );
+};
+
+/** Rails & Sails: a color's Ship cards in hand (single and double ships). */
+export const ShipHandCard: React.FC<{ color: TrainColor; single: number; double: number }> = ({ color, single, double }) => {
+  const ref = useValuePulse<HTMLDivElement>(single + double * 10);
+  return (
+    <div
+      ref={ref}
+      className={`tcard tcard-hand tcard-ship ${single + double === 0 ? 'empty' : ''}`}
+      style={trainCardStyle(color)}
+      title={`${CARD_LABELS[color]} ships: ${single} single, ${double} double`}
+    >
+      <span className="tcard-band" />
+      <Icon name="ship" size={18} className="tcard-icon" />
+      <span className="chip-name">{CARD_LABELS[color]}</span>
+      <span className="chip-count ship-count">
+        {single}
+        <small>×1</small> {double}
+        <small>×2</small>
+      </span>
+    </div>
+  );
+};
+
+/** Rails & Sails: a face-up Ship card (flips in when its slot is refilled). */
+export const FaceUpShipCard: React.FC<{
+  color: TrainColor;
+  double: boolean;
+  disabled: boolean;
+  onDraw: (el: HTMLButtonElement) => void;
+}> = ({ color, double, disabled, onDraw }) => {
+  const ref = useChangeAnimation<HTMLButtonElement>(`${color}:${double}`, FLIP_IN, 300);
+  return (
+    <button
+      ref={ref}
+      className="tcard faceup-card-btn tcard-ship"
+      style={trainCardStyle(color)}
+      disabled={disabled}
+      onClick={(e) => onDraw(e.currentTarget)}
+    >
+      <span className="tcard-band" />
+      <Icon name="ship" size={20} className="tcard-icon" />
+      <span className="fu-color">{CARD_LABELS[color]}</span>
+      <span className="fu-badge">{double ? '2 Ships' : '1 Ship'}</span>
+    </button>
+  );
+};
+
+const TERRAIN_STYLE: Record<TerrainType, { bg: string; icon: 'sun' | 'palm' | 'mountain'; label: string }> = {
+  desert: { bg: '#c9903a', icon: 'sun', label: 'Desert' },
+  jungle: { bg: '#3f7d45', icon: 'palm', label: 'Jungle' },
+  mountain: { bg: '#6d6a63', icon: 'mountain', label: 'Mountain' },
+};
+
+/** Heart of Africa Terrain card (face-up market slot, or the blind deck when `terrain` is omitted). */
+export const TerrainCard: React.FC<{
+  terrain?: TerrainType;
+  count?: number;
+  disabled?: boolean;
+  onDraw?: () => void;
+}> = ({ terrain, count, disabled, onDraw }) => {
+  const st = terrain ? TERRAIN_STYLE[terrain] : null;
+  const ref = useChangeAnimation<HTMLButtonElement>(terrain ?? 'deck', FLIP_IN, 300);
+  const style = { '--card-bg': st?.bg ?? '#1b242a', '--card-ink': st ? '#fff8ea' : '#f0c674' } as React.CSSProperties;
+  return (
+    <button
+      ref={ref}
+      className={`tcard faceup-card-btn tcard-terrain ${terrain ? '' : 'tcard-back'}`}
+      style={style}
+      disabled={disabled}
+      onClick={onDraw}
+    >
+      <Icon name={st?.icon ?? 'map'} size={20} className="tcard-icon" />
+      <span className="fu-color">{st?.label ?? 'Terrain deck'}</span>
+      {count !== undefined && <span className="fu-badge">{count} left</span>}
+    </button>
   );
 };
 
